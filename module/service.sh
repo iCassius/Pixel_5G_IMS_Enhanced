@@ -48,7 +48,7 @@ while [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ]; do
         if timeout 45 sh "$MODDIR/control.sh" maintain > "$MODDIR/status.json.new" 2> "$MODDIR/service.error"; then
             if mv "$MODDIR/status.json.new" "$MODDIR/status.json"; then
                 health checked framework_readback_completed
-                delay=60
+                delay=120
             else
                 health failed status_record_write_failed
                 delay=120

@@ -58,6 +58,48 @@ public final class ApplyCarrierOverride {
         }
         return true;
     }
+    private static void safePatch(PersistableBundle patch) {
+        Map<String,Object> values=new LinkedHashMap<>();for(String key:patch.keySet())values.put(key,patch.get(key));
+        Compatibility.assertSafePatch(values);
+    }
+    private static String digest(String value)throws Exception {
+        StringBuilder result=new StringBuilder();for(byte b:MessageDigest.getInstance("SHA-256").digest(value.getBytes("UTF-8")))result.append(String.format(Locale.ROOT,"%02x",b&255));return result.toString();
+    }
+    private static String canonical(Object value) {
+        if(value instanceof PersistableBundle) {
+            PersistableBundle b=(PersistableBundle)value;StringBuilder result=new StringBuilder("bundle{");
+            for(String key:new TreeSet<>(b.keySet()))result.append(key.length()).append(':').append(key).append('=').append(canonical(b.get(key))).append(';');
+            return result.append('}').toString();
+        }
+        if(value instanceof int[])return "int[]"+Arrays.toString((int[])value);
+        if(value instanceof long[])return "long[]"+Arrays.toString((long[])value);
+        if(value instanceof boolean[])return "boolean[]"+Arrays.toString((boolean[])value);
+        if(value instanceof double[])return "double[]"+Arrays.toString((double[])value);
+        if(value instanceof String[]){StringBuilder out=new StringBuilder("String[]{");for(String item:(String[])value)out.append(canonical(item)).append(';');return out.append('}').toString();}
+        return value==null?"null":value.getClass().getName()+":"+value.toString().length()+":"+value;
+    }
+    private static String protectedDigest(PersistableBundle bundle)throws Exception {
+        PersistableBundle protectedKeys=new PersistableBundle();
+        for(String key:bundle.keySet())if(key.contains("satellite") || key.contains("ntn")) {
+            // Observe only; never pass this bundle to overrideConfig.
+            protectedKeys.putString(key,canonical(bundle.get(key)));
+        }
+        return digest(canonical(protectedKeys));
+    }
+    private static void writeEvent(String guardPath,String boot,String token,String event,JSONObject details)throws Exception {
+        java.nio.file.Path file=Paths.get(guardPath).getParent().resolve("write-events.json");
+        JSONArray old=new JSONArray();
+        if(Files.exists(file))try {
+            if(Files.size(file)>65536)throw new IllegalStateException("Audit file too large");
+            old=new JSONObject(new String(Files.readAllBytes(file),"UTF-8")).getJSONArray("events");
+        }catch(Exception invalid){throw new IllegalStateException("Write audit unreadable; no further writes",invalid);}
+        JSONArray events=new JSONArray();for(int i=Math.max(0,old.length()-63);i<old.length();i++)events.put(old.get(i));
+        JSONObject row=new JSONObject();row.put("bootId",boot);row.put("elapsedSeconds",SystemClock.elapsedRealtime()/1000);
+        row.put("event",event);row.put("subscriptionToken",token);row.put("details",details);events.put(row);
+        java.nio.file.Path tmp=file.resolveSibling("write-events.json.new");
+        Files.write(tmp,(new JSONObject().put("events",events).toString()+"\n").getBytes("UTF-8"));
+        Files.move(tmp,file,java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    }
     private interface ConfigReader {PersistableBundle get() throws Exception;}
     private static PersistableBundle await(ConfigReader reader,PersistableBundle desired,long timeout)throws Exception {
         long until=SystemClock.elapsedRealtime()+timeout;
@@ -70,16 +112,24 @@ public final class ApplyCarrierOverride {
         final PersistableBundle previous=new PersistableBundle(desired);
         previous.putBoolean("carrier_volte_available_bool",false);
         previous.putString("other_owner_key","retained");
+        previous.putBoolean("satellite_entitlement_supported_bool",false);
+        previous.putIntArray("carrier_supported_satellite_services_int_array",new int[]{1,3});
+        String protectedBefore=protectedDigest(previous);
         if(equal(previous,desired))throw new AssertionError("Stale IMS value matched policy");
         long start=SystemClock.elapsedRealtime();
         PersistableBundle result=await(()->{if(SystemClock.elapsedRealtime()-start>=300)previous.putAll(desired);return previous;},desired,2000);
         if(!"retained".equals(result.getString("other_owner_key")))throw new AssertionError("Unrelated owner erased");
+        if(!protectedBefore.equals(protectedDigest(result)))throw new AssertionError("Protected satellite values changed");
+        for(String key:new String[]{"satellite_entitlement_supported_bool","carrier_supported_satellite_services_int_array"}) {
+            PersistableBundle forbidden=new PersistableBundle();forbidden.putBoolean(key,true);
+            try{safePatch(forbidden);throw new AssertionError("Protected key accepted");}catch(IllegalArgumentException expected){}
+        }
         PersistableBundle missing=new PersistableBundle(desired);missing.remove("carrier_volte_available_bool");
         if(equal(missing,desired))throw new AssertionError("Missing managed key accepted");
         PersistableBundle wrongArray=new PersistableBundle(desired);wrongArray.putIntArray("carrier_nr_availabilities_int_array",new int[]{1});
         if(equal(wrongArray,desired))throw new AssertionError("Array mismatch accepted");
         try {await(()->missing,desired,300);throw new AssertionError("Timeout not enforced");}catch(IllegalStateException expected){}
-        System.out.println("{\"selfTest\":\"passed\",\"assertions\":5,\"evidence\":\"android_bundle_and_async_model_not_binder_write\"}");
+        System.out.println("{\"selfTest\":\"passed\",\"assertions\":8,\"evidence\":\"android_bundle_and_async_model_not_binder_write\"}");
     }
     @SuppressWarnings("unchecked")
     private static List<SubscriptionInfo> subscriptions(Object sub) throws Exception {
@@ -91,8 +141,7 @@ public final class ApplyCarrierOverride {
         return result==null?Collections.emptyList():result;
     }
     private static boolean loaded(SubscriptionInfo info) throws Exception {
-        String[] states=prop("gsm.sim.state").split(",",-1);int slot=info.getSimSlotIndex();
-        return slot>=0 && slot<states.length && "LOADED".equals(states[slot]);
+        return Compatibility.simLoaded(info.getSimSlotIndex(),prop("gsm.sim.state"));
     }
     private static boolean callIdle() throws Exception {
         Object telecom=service("telecom","com.android.internal.telecom.ITelecomService$Stub");
@@ -136,12 +185,13 @@ public final class ApplyCarrierOverride {
     }
     public static void main(String[] args) {
         try {
-            String path=null,bootPath=null,manifest=null; boolean status=false,selfTest=false;
+            String path=null,bootPath=null,manifest=null,guardPath=null; boolean status=false,selfTest=false;
             for(int i=0;i<args.length;i++) {
                 switch(args[i]) {
                     case "--policy": path=args[++i];break;
                     case "--boot-status": bootPath=args[++i];break;
                     case "--manifest-sha256": manifest=args[++i];break;
+                    case "--write-guard": guardPath=args[++i];break;
                     case "--status": status=true;break;
                     case "--self-test": selfTest=true;break;
                     case "--restore": throw new IllegalArgumentException("Full override clear is unsafe in a shared store. Use managed IMS policy; factory restore requires ownership audit.");
@@ -153,7 +203,11 @@ public final class ApplyCarrierOverride {
             int sdk=Integer.parseInt(prop("ro.build.version.sdk"));
             if(policy.getInt("schema")!=1 || !Compatibility.eligible(prop("ro.product.manufacturer"),prop("ro.product.brand"),prop("ro.product.model"),sdk))
                 throw new IllegalStateException("Unsupported Pixel/platform; no writes");
+            safePatch(bundle(policy.getJSONObject("fallback")));
             if(selfTest){selfTest(policy);return;}
+            if(!status && (guardPath==null || !Paths.get(guardPath).isAbsolute()))throw new IllegalArgumentException("Required absolute --write-guard for writes");
+            String bootId=new String(Files.readAllBytes(Paths.get("/proc/sys/kernel/random/boot_id")),"UTF-8").trim();
+            String policyHash=digest(new String(Files.readAllBytes(Paths.get(path)),"UTF-8"));
             String observedBaseband=prop("gsm.version.baseband");
             Object loader=service("carrier_config","com.android.internal.telephony.ICarrierConfigLoader$Stub");
             Object sub=service("isub","com.android.internal.telephony.ISub$Stub");
@@ -173,15 +227,39 @@ public final class ApplyCarrierOverride {
                 // All subscriptions use the same typed, nonpersistent framework keys.
                 // Enhanced modem/PB capability is supplied only by independently gated mounts.
                 PersistableBundle desired=fallback(actual);
-                boolean wrote=false;
+                boolean wrote=false,deferred=false;String guardReason="not_needed";long nextAllowed=-1;
+                String protectedBefore=protectedDigest(actual);boolean protectedChanged=false;
                 if(!status && !desired.isEmpty() && !equal(actual,desired)) {
                     stillTarget(sub,info);idle();
-                    // Never add persistent overrides that could survive a modem/firmware change.
-                    writer.invoke(loader,sid,desired,false);
-                    wrote=true;actual=await(()->read(loader,sid),desired,12000);
+                    // Re-read after readiness checks so a concurrent native update can converge without a write.
+                    actual=read(loader,sid);
+                    if(!CarrierConfigManager.isConfigForIdentifiedCarrier(actual))throw new IllegalStateException("Carrier config no longer identified");
+                    desired=fallback(actual);safePatch(desired);protectedBefore=protectedDigest(actual);
+                    if(!desired.isEmpty() && !equal(actual,desired)) {
+                        String token=digest(sid+":"+info.getSimSlotIndex()+":"+info.getCarrierId()+":"+info.getMccString()+":"+info.getMncString());
+                        WriteGuard.Decision decision=WriteGuard.claim(Paths.get(guardPath),bootId,policyHash,token,SystemClock.elapsedRealtime()/1000);
+                        guardReason=decision.reason;nextAllowed=decision.nextAllowedSeconds;
+                        if(!decision.allowed)deferred=true;
+                        else {
+                            safePatch(desired);
+                            JSONObject details=new JSONObject();details.put("keys",new JSONArray(new TreeSet<>(desired.keySet())));details.put("persistent",false);
+                            writeEvent(guardPath,bootId,token,"attempt",details);
+                            try {
+                                writer.invoke(loader,sid,desired,false);wrote=true;
+                                final PersistableBundle expected=desired;
+                                actual=await(()->read(loader,sid),expected,12000);
+                                protectedChanged=!protectedBefore.equals(protectedDigest(actual));
+                                writeEvent(guardPath,bootId,token,"readback_passed",new JSONObject().put("protectedConfigChanged",protectedChanged));
+                            }catch(Exception failure){
+                                writeEvent(guardPath,bootId,token,"write_or_readback_failed",new JSONObject().put("errorType",failure.getClass().getSimpleName()));throw failure;
+                            }
+                        }
+                    }
                 }
                 JSONObject row=new JSONObject();row.put("subId",sid);row.put("slot",info.getSimSlotIndex());
                 row.put("operator",operator);row.put("tier","framework-only");row.put("wrote",wrote);
+                row.put("writeDeferred",deferred);row.put("writeGuardReason",guardReason);row.put("nextAllowedWriteElapsedSeconds",nextAllowed);
+                row.put("protectedConfigChanged",protectedChanged);row.put("protectedConfigDigest",protectedDigest(actual));
                 row.put("observedAt",System.currentTimeMillis());
                 row.put("effectivePolicy","framework");row.put("managedKeyCount",desired.size());
                 row.put("matchesPolicy",equal(actual,desired));row.put("evidence","effective_config_readback");
@@ -191,7 +269,7 @@ public final class ApplyCarrierOverride {
                 }
                 row.put("values",values);reports.put(row);
             }
-            JSONObject result=new JSONObject();result.put("statusSchema",3);result.put("subscriptions",reports);
+            JSONObject result=new JSONObject();result.put("statusSchema",4);result.put("subscriptions",reports);
             JSONObject observation=new JSONObject();
             observation.put("bootId",new String(Files.readAllBytes(Paths.get("/proc/sys/kernel/random/boot_id")),"UTF-8").trim());
             observation.put("manifestSha256",manifest);

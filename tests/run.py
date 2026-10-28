@@ -5,7 +5,7 @@ sys.path.insert(0,str(ROOT))
 from runtime import bash_tool,java_tool
 sys.path.insert(0,str(ROOT/'tools'))
 from publish_update import validate as validate_update
-from verify_package import verify as verify_package
+from verify_package import verify as verify_package,validate_policy
 from payload_test import run as test_payload
 BASH=bash_tool()
 results=[]
@@ -45,6 +45,7 @@ gsm.version.baseband) [ "$EMPTY_MODEM" = 1 ] || echo "${TEST_MODEM:-g5400i-26060
 esac
 ''')
     write(bin/'readlink','#!/bin/sh\ncase "$1" in /proc/self/ns/mnt|/proc/1/ns/mnt) echo "mnt:[1]";; *) exit 1;; esac\n')
+    write(bin/'chown','#!/bin/sh\nexit 0\n')
     write(bin/'chcon','#!/bin/sh\nexit 0\n')
     write(bin/'mount','''#!/bin/sh
 src="$3"; tgt="$4"
@@ -85,6 +86,8 @@ echo '{"subscriptions":[],"targetCount":0}'
     return mod,env,actions,info
 
 def main():
+    subprocess.run([sys.executable,'-B',str(ROOT/'tests/power_audit_test.py')],check=True)
+    check('power audit real-format parsers',True)
     from service_test import run as test_supervisor
     test_supervisor(ROOT,BASH,fixture,execute,write,sha,check)
     test_payload();check('lossless native-video payload correction',True)
@@ -111,8 +114,22 @@ def main():
         subprocess.run([java_tool('javac'),'--release','8','-encoding','UTF-8','-d',temp,str(ROOT/'src/ModuleIntegrity.java'),str(ROOT/'tests/ModuleIntegrityTest.java')],check=True)
         integrity=subprocess.run([java_tool('java'),'-cp',temp,'ModuleIntegrityTest',temp],check=True,capture_output=True,text=True)
         print(integrity.stdout.strip());check('Java integrity regression assertions',True)
+    with tempfile.TemporaryDirectory(prefix='pixelims-write-guard-test-') as temp:
+        subprocess.run([java_tool('javac'),'--release','8','-encoding','UTF-8','-d',temp,str(ROOT/'src/WriteGuard.java'),str(ROOT/'tests/WriteGuardTest.java')],check=True)
+        guard=subprocess.run([java_tool('java'),'-cp',temp,'WriteGuardTest'],check=True,capture_output=True,text=True)
+        print(guard.stdout.strip());check('durable write rate limiter',True)
     policy=json.loads((ROOT/'module/policy.json').read_text(encoding='utf-8'))
-    check('no video profiles',not {'base','vcrbt'}.intersection(policy))
+    validate_policy(policy);check('exact managed package policy',True)
+    for key,value in [('satellite_entitlement_supported_bool',True),('carrier_supported_satellite_services_int_array',[1]),('show_4g_for_lte_data_icon_bool',True)]:
+        unsafe=json.loads(json.dumps(policy));unsafe['fallback'][key]=value
+        try:validate_policy(unsafe)
+        except ValueError:check('package rejects '+key,True)
+        else:check('package rejects '+key,False)
+    unsafe=json.loads(json.dumps(policy));unsafe['fallback']['carrier_volte_available_bool']=1
+    try:validate_policy(unsafe)
+    except ValueError:check('package rejects numeric boolean',True)
+    else:check('package rejects numeric boolean',False)
+    check('no video profiles' ,not {'base','vcrbt'}.intersection(policy))
     check('no video overrides',all(not any(word in key for word in ('video','imsvt','carrier_vt','crbt')) for group in ('fallback',) for key in policy[group]))
     for p in (ROOT/'module').glob('*.sh'):
         check('shell syntax '+p.name,subprocess.run([str(BASH),'-n',str(p)],capture_output=True).returncode==0)
@@ -235,7 +252,10 @@ def main():
                 check('saved video profile ignored',result.returncode==0 and '--profile' not in actions.read_text() and (mod/'profile.conf').read_text()=='vcrbt\n')
             elif name in ('status','success','maintain'):
                 check('control '+name,result.returncode==0 and '--profile' not in actions.read_text() and not (mod/'profile.conf').exists())
-                if name=='status':check('status read flag','--status' in actions.read_text())
+                if name=='status':
+                    check('status read flag','--status' in actions.read_text())
+                    check('status never prepares write state','--write-guard' not in actions.read_text() and not (mod.parent/'runtime_write_guard').exists())
+                if name in ('success','maintain'):check('writes require durable guard','--write-guard' in actions.read_text())
             else:check('control '+name,result.returncode!=0 and (name=='failure' or not actions.read_text()))
     for name in ('open releases','browser unavailable','invalid repository'):
         with tempfile.TemporaryDirectory(prefix='pixelims-action-test-') as temp:

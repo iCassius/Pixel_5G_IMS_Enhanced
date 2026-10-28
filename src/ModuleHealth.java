@@ -98,6 +98,9 @@ public final class ModuleHealth {
             case "mount_interrupted_reboot_required":return "挂载曾中断，请重启后复查";
             case "no_ready_target_subscription":return "等待目标 SIM 就绪";
             case "framework_readback_incomplete":return "框架配置未全部通过";
+            case "framework_write_deferred":return "重复写入已限频，等待复查";
+            case "framework_write_guard_blocked":return "写入保护状态异常，已暂停写入";
+            case "protected_config_changed":return "卫星配置在读回期间变化，请查审计";
             case "mounts_incomplete":return "配置文件未全部通过";
             case "consumer_views_incomplete":return "相关进程尚未全部通过";
             case "module_integrity_failed":return "模块文件校验失败";
@@ -176,9 +179,12 @@ public final class ModuleHealth {
         boolean frameworkFresh=observation!=null && HealthRules.fresh(observation.optString("bootId"),boot,
             observation.optString("manifestSha256"),manifestHash,observation.optLong("checkedAtElapsedSeconds",-1),now);
         JSONArray rows=framework.optJSONArray("subscriptions");int targets=framework.optInt("targetCount",0),matched=0;
+        boolean writeDeferred=false,writeGuardFault=false,protectedChanged=false;
         if(rows!=null)for(int i=0;i<rows.length();i++) {
             JSONObject row=rows.optJSONObject(i);
-            if(row!=null && row.optInt("managedKeyCount")==6 && row.optBoolean("matchesPolicy") && "framework".equals(row.optString("effectivePolicy")))matched++;
+            if(row!=null){writeDeferred|=row.optBoolean("writeDeferred");protectedChanged|=row.optBoolean("protectedConfigChanged");
+                if(row.optBoolean("writeDeferred") && !Arrays.asList("per_subscription_interval","subscription_window_limit","global_window_limit","rate_limited","subscription_capacity").contains(row.optString("writeGuardReason")))writeGuardFault=true;}
+            if(row!=null && !row.optBoolean("protectedConfigChanged") && row.optInt("managedKeyCount")==6 && row.optBoolean("matchesPolicy") && "framework".equals(row.optString("effectivePolicy")))matched++;
         }
         boolean frameworkGood=frameworkFresh && targets>0 && matched==targets && rows!=null && rows.length()==targets;
         JSONObject cache=new JSONObject();
@@ -213,6 +219,9 @@ public final class ModuleHealth {
             else if(!bootPassed)reason="boot_mount_not_completed";
             else if(!platform)reason="unsupported_platform";
             else if(targets==0)reason="no_ready_target_subscription";
+            else if(protectedChanged)reason="protected_config_changed";
+            else if(writeGuardFault)reason="framework_write_guard_blocked";
+            else if(writeDeferred)reason="framework_write_deferred";
             else if(!frameworkGood)reason="framework_readback_incomplete";
             else if(verifiedCount!=4)reason="mounts_incomplete";
             else if(!consumersGood)reason="consumer_views_incomplete";
@@ -236,7 +245,7 @@ public final class ModuleHealth {
         result.put("device",prop("ro.product.device"));result.put("build",prop("ro.build.display.id"));
         result.put("slot",prop("ro.boot.slot_suffix"));
         result.put("targetCount",targets);result.put("matchedSubscriptions",matched);result.put("frameworkReadbackVerified",checked && frameworkGood);
-        result.put("frameworkObservationFresh",frameworkFresh);
+        result.put("frameworkObservationFresh",frameworkFresh);result.put("frameworkWriteDeferred",writeDeferred);result.put("protectedConfigChanged",protectedChanged);
         result.put("consumerViewsVerified",mountChecked?consumersGood:JSONObject.NULL);result.put("processes",processes);result.put("missingProcesses",missing);result.put("hashCache",nextCache);
         result.put("consumerLoad","parsing_and_application_unproven");result.put("businessValidation","not_tested");
         String description=card(state,verifiedCount,targets,matched,reason,wall);result.put("description",description);

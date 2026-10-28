@@ -7,6 +7,17 @@ PAYLOADS={'/vendor/firmware/carrierconfig/cfg.db':'vendor_override/cfg.db',
           '/product/etc/CarrierSettings/others.pb':'product_override/others.pb',
           '/product/etc/CarrierSettings/default.pb':'product_override/default.pb'}
 
+def validate_policy(policy):
+    fallback=policy.get('fallback')
+    boolean_keys={'carrier_volte_available_bool','carrier_wfc_ims_available_bool','vonr_enabled_bool','vonr_on_by_default_bool','vonr_setting_visibility_bool'}
+    if not isinstance(fallback,dict) or set(fallback)!=boolean_keys|{'carrier_nr_availabilities_int_array'}:
+        raise ValueError('Only the six managed framework keys may be packaged')
+    if any(type(fallback[k]) is not bool or fallback[k] is not True for k in boolean_keys):
+        raise ValueError('Invalid managed boolean policy')
+    nr=fallback['carrier_nr_availabilities_int_array']
+    if not isinstance(nr,list) or nr!=[1,2] or any(type(v) is not int for v in nr):
+        raise ValueError('Invalid managed NR policy')
+
 def verify(path,official=False):
     with zipfile.ZipFile(path) as package:
         names=package.namelist()
@@ -20,7 +31,7 @@ def verify(path,official=False):
             data=package.read(name)
             if hashlib.sha256(data).hexdigest()!=record['sha256'] or len(data)!=record['size_bytes']:raise ValueError('Payload integrity mismatch: '+name)
         props=dict(line.split('=',1) for line in package.read('module.prop').decode().splitlines() if '=' in line)
-        policy=json.loads(package.read('policy.json'))
+        policy=json.loads(package.read('policy.json'));validate_policy(policy)
         if manifest['module_version']!=props['version']:raise ValueError('Version mismatch')
         if 'profile.conf' in names or 'common' in policy or 'vcrbt' in policy:raise ValueError('Legacy video policy present')
         full=manifest['payload']=='experimental-pixel9-10'

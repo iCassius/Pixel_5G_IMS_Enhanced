@@ -38,8 +38,16 @@ chmod 0444 "$RUNDIR/boot-mount.json" && chcon u:object_r:system_file:s0 "$RUNDIR
 manifest_sha=$(sha256sum "$MODDIR/manifest.json" 2>/dev/null | awk '{print $1}')
 case "$manifest_sha" in ''|*[!0-9a-f]*) exit 1;; esac
 [ "${#manifest_sha}" -eq 64 ] || exit 1
+GUARD_EXTRA=""
+if [ "$ACTION" != status ]; then
+    GUARD_DIR=/dev/enable_pixel_5g_write_guard
+    [ ! -L "$GUARD_DIR" ] || { echo '[ERROR] Invalid write guard directory' >&2; exit 1; }
+    mkdir -p "$GUARD_DIR" && chown 1000:1000 "$GUARD_DIR" && chmod 0700 "$GUARD_DIR" &&
+        chcon u:object_r:system_file:s0 "$GUARD_DIR" || exit 1
+    GUARD_EXTRA="--write-guard $GUARD_DIR/state.bin"
+fi
 # Manage communication parameters only; never select a video profile.
-su 1000 -c "CLASSPATH=$RUNDIR/override.dex app_process /system/bin ApplyCarrierOverride --policy $RUNDIR/policy.json --boot-status $RUNDIR/boot-mount.json --manifest-sha256 $manifest_sha $EXTRA" > "$RUNDIR/status.json"
+su 1000 -c "CLASSPATH=$RUNDIR/override.dex app_process /system/bin ApplyCarrierOverride --policy $RUNDIR/policy.json --boot-status $RUNDIR/boot-mount.json --manifest-sha256 $manifest_sha $GUARD_EXTRA $EXTRA" > "$RUNDIR/status.json"
 result=$?
 cat "$RUNDIR/status.json"
 exit "$result"

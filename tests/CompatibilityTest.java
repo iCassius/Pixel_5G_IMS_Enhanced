@@ -44,6 +44,25 @@ public final class CompatibilityTest {
         check("future enum preserved",!Compatibility.fallback(current).containsKey("carrier_nr_availabilities_int_array"));
         current.put("carrier_nr_availabilities_int_array","1,2");
         check("wrong array type skipped",!Compatibility.fallback(current).containsKey("carrier_nr_availabilities_int_array"));
+        for(String key:Arrays.asList("satellite_entitlement_supported_bool","satellite_enabled_bool",
+                "carrier_supported_satellite_services_int_array","carrier_supported_satellite_services_per_provider_bundle",
+                "show_4g_for_lte_data_icon_bool","carrier_vonr_available_bool")) {
+            Map<String,Object> forbidden=new HashMap<>();forbidden.put(key,true);
+            check("protected key omitted "+key,!Compatibility.fallback(forbidden).containsKey(key));
+            try{Compatibility.assertSafePatch(forbidden);throw new AssertionError("Unmanaged patch accepted "+key);}
+            catch(IllegalArgumentException expected){check("write boundary rejects "+key,true);}
+        }
+        Compatibility.assertSafePatch(modern);check("known patch accepted",true);
+        for(Object invalid:Arrays.asList(false,"true",1)) {
+            Map<String,Object> patch=new HashMap<>();patch.put("carrier_volte_available_bool",invalid);
+            try{Compatibility.assertSafePatch(patch);throw new AssertionError("Invalid boolean patch accepted");}
+            catch(IllegalArgumentException expected){check("invalid managed value rejected",true);}
+        }
+        check("primary SIM loaded",Compatibility.simLoaded(0,"LOADED,ABSENT"));
+        check("removed secondary SIM skipped",!Compatibility.simLoaded(1,"LOADED,ABSENT"));
+        check("negative slot skipped",!Compatibility.simLoaded(-1,"LOADED"));
+        check("missing slot skipped",!Compatibility.simLoaded(1,"LOADED"));
+        check("SIM not ready skipped",!Compatibility.simLoaded(0,"NOT_READY,ABSENT"));
         System.out.println("Compatibility assertions: "+count+" passed");
     }
 }

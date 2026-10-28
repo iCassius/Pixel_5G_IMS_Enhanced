@@ -41,3 +41,16 @@ vendor 和 product 两组独立检查，各组的两个目标文件必须存在�
 ## 验证范围
 
 此前 v2.6.5 在 Pixel 10 Pro XL 上验证过早期挂载、框架读回及 5G SA／IMS over NR 注册。本版改变了准入规则，旧结果不能替代新版或其他型号的安装、开机和通信验证。历史调查见 BOOT_MOUNT_RESEARCH.md、VALIDATION.md。
+
+
+## v2.6.7-dev1 的框架写入保护
+
+框架状态使用 statusSchema=4。读取到现有参数后，只生成五项 IMS／VoNR 布尔键与已知 NR 数组；政策文件和实际 Binder 写入点都校验完整白名单。satellite_、carrier_supported_satellite_、图标显示或其他键会被拒绝，且没有全量清空或手动发送 CarrierConfig 广播的路径。已收敛时只读，候选正常复查间隔为 120 秒。
+
+实际写入前再次核对订阅、SIM、通话状态和已识别运营商配置，重新读取以吸收同时发生的系统更新。只有仍需修改时才申请限额：每订阅间隔至少 300 秒，滚动 1800 秒内最多 3 次，全部订阅合计最多 6 次。/dev/enable_pixel_5g_write_guard/state.bin 在 Binder 调用前持久记录尝试；即使调用失败、读回超时或进程被终止，该次尝试仍计数。新 boot ID 重置合法旧记录；同次开机的未来时间、损坏、截断、超大状态或锁冲突都会暂停写入。人工 apply 也执行同一保护，status 不准备或修改保护目录。
+
+近期实际写入的 attempt／readback_passed／write_or_readback_failed 事件保存在同目录 write-events.json，最多 64 条，仅含开机标记、时间、订阅摘要、公开键名和错误类型。protectedConfigDigest 只观测 satellite／ntn 字段，protectedConfigChanged 记录读回期间是否发生变化；模块从不将这些字段放入写入 bundle。系统同时更新配置时，需结合时间线分析变化来源。
+
+writeDeferred、writeGuardReason、nextAllowedWriteElapsedSeconds 和自检提示用于区分等待限额与保护状态损坏。限额保护只约束本模块的写入尝试，其他系统组件的作业调度仍由系统负责。模块不会自行禁用 SatelliteEligibilityJobService。本次未新增 APN、MTU 或 P-CSCF 调整，四项既有载荷保持原样。
+
+只读取证工具为 tools/collect_power_audit.py，默认将原始日志写到仓库外的 evidence 目录。--battery-history 可另存电池历史，区分作业启动和停止，保留原始时间域，不将高射频标记直接归因给作业。
