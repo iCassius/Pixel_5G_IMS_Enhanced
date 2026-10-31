@@ -6,7 +6,7 @@
 
 当前公开正式版为 [v2.6.6](https://github.com/iCassius/Pixel_5G_IMS_Enhanced/releases/tag/v2.6.6)。候选 **v2.6.7-dev2 / versionCode 41** 仍未发布，已获授权安装并完成一次重启。
 
-本次 radio 快照显示 LTE，未观察到 `NR_SA`，因此 5G SA 未通过本次验收。用户补充 dev1 开机后也曾出现相同的 LTE 附着现象，需通过飞行模式及 LTE→5G 手动重选才会激活；当前待受控重选网测试确认该触发因素。现有证据尚不能把 LTE 状态归因于完整载荷变化。NR 首选配置中包含 NR；只读 radio 快照同时记录 slot 0 的 IMS 已通过 WWAN 注册。最终验收结论暂缓，待受控重选网测试后更新。
+本次 radio 快照显示 LTE，未观察到 `NR_SA`，因此 5G SA 未通过本次验收。用户补充 dev1 开机后也曾出现相同的 LTE 附着现象，需通过飞行模式及 LTE→5G 手动重选才会激活；当前待受控重选网测试确认该触发因素。一次获准的 USER 同值重提交后，0–60 秒采样仍为 LTE、IWLAN；飞行模式重选与 NR 位切换实验尚未执行。现有证据尚不能把 LTE 状态归因于完整载荷变化。NR 首选配置中包含 NR；只读 radio 快照同时记录 slot 0 的 IMS 已通过 WWAN 注册。最终验收结论暂缓，待受控重选网测试后更新。
 
 新开机记录显示框架模式健康、1 张卡的六项 CarrierConfig 读回通过；本次开机跳过四文件挂载，PID 1 的 mountinfo 没有四个目标路径的精确 bind 挂载，四个目标文件摘要均不同于 dev1 载荷。Settings 首页在解锁后通过可见性检查。
 

@@ -52,6 +52,16 @@ PID 1 的 `/proc/1/mountinfo` 中没有以下目标路径对应的精确文件 b
 
 模块写入审计记录开机 39 秒时一次 `persistent=false` attempt 和一次 `readback_passed`，失败数为 0；开机 288 秒的最新状态快照为 `wrote=false`，没有重复写入。本次安装后没有再安装、重启、切换网络或主动通话。NR 首选配置已确认包含 NR，但最新 radio 快照仍显示 LTE。用户补充，dev1 开机后也曾出现相同的 LTE 附着现象，需经飞行模式及 LTE→5G 手动重选才会激活；本次 dev2 未做受控重选网测试，待验证该激活触发因素。现有证据尚不能把 LTE 状态归因于完整载荷变化。四个系统原文件已采集至 `../evidence/dev267_dev2_install_20261031/current-system-files/`，并完成主机结构对照，摘要见 [`dev2-stock-delta-summary.md`](../../evidence/dev2-stock-delta-summary.md)。当前 IMS 已连接，但配置文件不能说明运行时 APN 数据库实际采用了哪些条目。最终验收结论暂缓，待受控重选网测试后更新。
 
+### USER 同值重提交观察（2026-10-31）
+
+用户明确批准一次同值重提交。槽位与订阅校验、通话空闲检查均通过；操作前写入一次性意图记录。本次只调用一次 `USER` allowed-network-types setter，提交值仍为 `588799`，返回码为 `0`。前后 `user=588799`、`power=654335`、`carrier=578439`、`enable_2g=545668` 四项 reason 值逐字一致。
+
+操作前与操作后的 radio 快照均记录 slot 0 data RAT 为 LTE、canonical IMS 状态为 `REGISTERED(2)` 且注册传输为 WWAN。此后 0 到 60 秒共 13 次采样均为 `LTE,IWLAN`。采集到的 radio allowed/preferred 网络类型前后原有 6 项保持相同，未见新的 RIL 请求或响应。没有出现飞行模式、重启或模块维护操作。
+
+操作前后 crash buffer 文件均为空；已采集的 radio logcat、telephony debug 和 telephony registry 中未发现新的相关异常。此次没有采集 main 或 system buffer，因此本条只描述这些已采集的来源。缺少新的 RIL 请求或响应日志不能单独证明系统没有处理同值设置，也不能证明发生了网络激活。当前 LTE/IWLAN 观察不能证明配置缺失或 5G SA 已恢复。
+
+下一项“NR 位关闭 5 秒后恢复”的实验目前仅完成准备，尚未获得授权，也没有执行。本次同值提交没有改动其他 reason 值。本记录的操作证据位于仓库外 `../evidence/nr_same_value_20261031`，包括 `one-shot-intent.json`、`setter-result.json`、`summary.json` 及 before/after 状态采集。
+
 Settings 首页启动与可见性检查通过：启动命令返回 `Status: ok`，12 秒后 Settings Activity 为 Resumed、窗口处于焦点，设备已解锁；没有新 Settings 崩溃记录或组件解析异常。用户确认解锁后首页正常。检查记录 `networkChanged=false`、`componentStateChanged=false`、`settingsConfigurationChanged=false`。
 
 主动通话仍未验证。该候选仍未发布；本轮没有夜间功耗观察，也没有验证 7200 秒 SIP 到期是否造成掉线或已得到修复。

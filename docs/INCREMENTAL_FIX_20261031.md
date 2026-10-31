@@ -95,4 +95,14 @@ Settings 首页启动与可见性检查通过：启动命令返回 `Status: ok`�
 
 只记录与解释差异相关的非敏感摘要：旧互联网项 MTU 为 1400、旧彩信项为 1380；当前两项均未指定 MTU。旧互联网项与 IMS 项的漫游协议为 `IPV4V6`，当前两条现存项均采用 proto 默认 `IP`；旧彩信项本身也采用默认 `IP`。本文不展开 APN 值、账号或地址。当前 IMS 承载已连接，但文件列表不能说明运行时 APN 数据库是否采用这些条目，也没有核实 IMS 实际使用的 APN。此次没有修改 APN、MTU 或网络，这些文件差异没有证明当前 LTE、5G SA 接入或 7200 秒 SIP 的原因。
 
-四个 NR 配置档案都包含 NR；没有找到可信的六键之外 SA 开关。NR timer 与 NR Advanced 相关字段只有低置信度的命名线索，没有公开语义或运行时消费证据；本次没有添加未知 CarrierConfig 键。当前激活尚未执行，最终验收结论暂缓。
+四个 NR 配置档案都包含 NR；没有找到可信的六键之外 SA 开关。NR timer 与 NR Advanced 相关字段只有低置信度的命名线索，没有公开语义或运行时消费证据；本次没有添加未知 CarrierConfig 键。飞行模式重选和 NR 位切换等激活实验尚未执行，最终验收结论暂缓。
+
+## 补充：USER 同值重提交实验（2026-10-31）
+
+用户明确批准一次相同 `USER` 值重提交。槽位／订阅校验和通话空闲检查通过；操作前写入单次意图记录。setter 仅调用一次，提交值为原值 `588799`，返回码 `0`。操作前后四项 reason 值 `user=588799`、`power=654335`、`carrier=578439`、`enable_2g=545668` 完全相同。
+
+操作前后 slot 0 data RAT 均为 LTE，canonical IMS 状态均为 `REGISTERED(2)`、注册传输均为 WWAN。其后 0–60 秒共 13 次采样均为 `LTE,IWLAN`。采集到的 radio allowed/preferred 网络类型记录前后原有 6 项一致，未见新增 RIL 请求或响应。没有切换飞行模式、重启或调用模块维护。
+
+操作前后 crash buffer 文件均为空；采集到的 radio logcat、telephony debug、telephony registry 中未见新的相关异常。未采集 main/system buffer，不据此描述全系统异常状态。没有明确日志证明同值 setter 触发了系统网络处理；这些观察不能单独证明系统执行了 no-op、完成了激活，或缺少某项配置。
+
+当前无线仍为 LTE/IWLAN。下一项 NR 位关闭 5 秒再恢复的实验仅处于准备阶段，尚未获准、也未执行。未改动其他网络 reason 值，没有修改 APN 或 MTU，也没有重启或切换网络。此次实验原始证据在仓库外的 `../evidence/nr_same_value_20261031`，包括 `one-shot-intent.json`、`setter-result.json`、`summary.json` 和 before/after 状态采集。
