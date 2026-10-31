@@ -94,6 +94,16 @@ dev1 ZIP 的已知摘要、sidecar 和全部 18 个包输出摘要核验通过�
 
 完成 staged 检查、再次确认通话空闲、卫星组件保持启用及 boot ID 未变后，先将一次性重启记录 fsync 至电脑，再发送一次 adb reboot，返回码为 0。安装只执行一次，重启只执行一次；校验暂停期间没有重复安装或重启。当前等待 USB 调试重新连接，重启后四项挂载、框架配置、RAT 和 IMS 尚未读取，不据安装完成宣告 5G 恢复。证据目录为 `../evidence/dev1_ab_restore_20261031`。
 
+### dev1 重启后对照结果
+
+USB 调试恢复后自动保存第一份快照，用户确认解锁、重新连接且未切换网络。电话服务 slot 0 的 voice/data RAT 均为 `20(NR_SA)`，canonical IMS 状态为 `REGISTERED(2)`，注册日志明确为 WWAN。同期模块 status 的观察时点为开机 21 秒，targetCount=0、subscriptions 为空，写入审计文件尚不存在。该时间顺序说明这次 NR_SA 接入发生在本模块本次开机的框架覆写之前；不能用晚于该时点的框架写入解释最初接入。
+
+开机 149 秒的自动健康记录为 healthy：四个目标在 init 命名空间各有一个精确挂载；六个预期消费者的四文件视图均已验证；17 个运行文件及清单与 dev1 包一致；一个目标订阅的六项框架配置读回一致，protectedConfigChanged=false。框架此时已完成一次写入。后续电话快照仍为 NR_SA 和 IMS REGISTERED(2)。卫星服务仍显式启用且可解析，采集到的 crash buffer 为空。没有进行主动语音通话或夜间功耗测试，因此 VoNR 实际通话、长期稳定性和发热问题仍待验证。
+
+dev1 的同一开机日志也包含 `IS_N1_MODE_ENABLED` error 38／INTERNAL_ERR，而当前 NR_SA 已接入。因此此前观察到的 N1 查询错误不足以单独解释 dev2 未接入 5G，不能据此强制写入 N1。错误行中的 `ret=false` 属于失败请求的返回占位，不能作为有效 N1 状态布尔值；验收脚本已修正此解析，保留原始日志及 `summary-corrected.json`。
+
+本次对照支持继续定位旧载荷与原系统配置的差异。四项载荷一同恢复且经历了重启，尚不能把效果归到某一个文件，也未排除网络环境或重启带来的影响。当前保留 dev1，不发布 dev2，不再自动切网或重启。首份快照位于 `../evidence/nr_current_20261031_203502`；完整检查位于 `../evidence/dev1_ab_restore_20261031/afterboot/run_20261031_203644_434245/summary-corrected.json`，其中全部 14 项检查通过。回退前状态另已归档到同目录树的 beforeboot 文件夹。
+
 Settings 首页启动与可见性检查通过：启动命令返回 `Status: ok`，12 秒后 Settings Activity 为 Resumed、窗口处于焦点，设备已解锁；没有新 Settings 崩溃记录或组件解析异常。用户确认解锁后首页正常。检查记录 `networkChanged=false`、`componentStateChanged=false`、`settingsConfigurationChanged=false`。
 
 主动通话仍未验证。该候选仍未发布；本轮没有夜间功耗观察，也没有验证 7200 秒 SIP 到期是否造成掉线或已得到修复。
