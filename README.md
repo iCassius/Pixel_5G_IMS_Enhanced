@@ -6,6 +6,8 @@
 
 当前公开正式版为 [v2.6.6](https://github.com/iCassius/Pixel_5G_IMS_Enhanced/releases/tag/v2.6.6)。候选 **v2.6.7-dev2 / versionCode 41** 仍未发布，已获授权安装并完成一次重启。
 
+2026-10-31 对照测试：dev2 手动重选后仍为 LTE，现已获授权安装 dev1 并执行一次重启；重启后 ADB 尚未连接，四项挂载及 5G／IMS 结果待读取。本次回退用于定位差异，未发布新版本。
+
 本次 radio 快照显示 LTE，未观察到 `NR_SA`，因此 5G SA 未通过本次验收。一次获准的 USER 同值重提交未恢复 5G；随后用户手动 LTE→5G 切换，电话日志确认 USER 偏好先去掉 NR 再恢复 NR，最终仍为 LTE，IMS 通过 WWAN 注册。同一窗口的允许网络类型请求返回成功，但 N1 模式查询返回 `INTERNAL_ERR`，原因仍待核查。现有证据尚不能把 LTE 状态归因于完整载荷变化。候选暂缓发布，继续定位厂商配置选择与基带注册过程。
 
 新开机记录显示框架模式健康、1 张卡的六项 CarrierConfig 读回通过；本次开机跳过四文件挂载，PID 1 的 mountinfo 没有四个目标路径的精确 bind 挂载，四个目标文件摘要均不同于 dev1 载荷。Settings 首页在解锁后通过可见性检查。

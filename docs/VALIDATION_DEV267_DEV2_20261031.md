@@ -86,6 +86,14 @@ PID 1 的 `/proc/1/mountinfo` 中没有以下目标路径对应的精确文件 b
 
 手机实际 `/system/framework/telephony-common.jar` 已只读拉取至电脑，SHA-256 为 `4b9e090be120621496bcf1818b25c44f8a3e311d825e38a3991b1ab3093304ac`。REA Android 工具拒绝 JAR 输入后，改用已有 Android SDK 37 的 dexdump 读取原始 classes.dex，此部分属于普通工具反汇编结果。GsmCdmaPhone 的实际 N1 查询响应分支在 exception 非空或结果无效时记录 `Failed to Retrieve N1 Mode` 并结束，不调用 `maybeUpdateModemN1Mode`；成功取得布尔状态后才缓存状态、判断是否需要设置 N1。所核对的 N1 方法没有功能开关分支。该控制流程能解释日志中查询失败后这条路径没有继续设置，但无法确认当时基带 N1 的真实状态，也无法独立证明 LTE 驻留的原因。
 
+### dev1 对照安装与单次重启（2026-10-31）
+
+用户明确批准在通话空闲后回退 dev1 并重启一次。安装前确认 dev2/code41、无其他模块待更新、卫星组件显式启用且可解析；新导出 dev2 安装目录并核对其清单与已知 dev2 包一致，13 个运行静态文件摘要全部相符，备份已落盘并复读核验。
+
+dev1 ZIP 的已知摘要、sidecar 和全部 18 个包输出摘要核验通过，KernelSU 安装成功。首次 staged 清单比较因 ADB shell 将 LF 转为 CRLF 而暂停，JSON 内容完全一致；后续使用手机端 sha256sum 确认清单与原包字节摘要一致，并验证 17 个 staged 运行文件。KernelSU 安装期间已更新 active module.prop 的版本文字，故没有以该文字变化判断手机已重启。
+
+完成 staged 检查、再次确认通话空闲、卫星组件保持启用及 boot ID 未变后，先将一次性重启记录 fsync 至电脑，再发送一次 adb reboot，返回码为 0。安装只执行一次，重启只执行一次；校验暂停期间没有重复安装或重启。当前等待 USB 调试重新连接，重启后四项挂载、框架配置、RAT 和 IMS 尚未读取，不据安装完成宣告 5G 恢复。证据目录为 `../evidence/dev1_ab_restore_20261031`。
+
 Settings 首页启动与可见性检查通过：启动命令返回 `Status: ok`，12 秒后 Settings Activity 为 Resumed、窗口处于焦点，设备已解锁；没有新 Settings 崩溃记录或组件解析异常。用户确认解锁后首页正常。检查记录 `networkChanged=false`、`componentStateChanged=false`、`settingsConfigurationChanged=false`。
 
 主动通话仍未验证。该候选仍未发布；本轮没有夜间功耗观察，也没有验证 7200 秒 SIP 到期是否造成掉线或已得到修复。
