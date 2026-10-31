@@ -106,3 +106,9 @@ Settings 首页启动与可见性检查通过：启动命令返回 `Status: ok`�
 操作前后 crash buffer 文件均为空；采集到的 radio logcat、telephony debug、telephony registry 中未见新的相关异常。未采集 main/system buffer，不据此描述全系统异常状态。没有明确日志证明同值 setter 触发了系统网络处理；这些观察不能单独证明系统执行了 no-op、完成了激活，或缺少某项配置。
 
 当前无线仍为 LTE/IWLAN。下一项 NR 位关闭 5 秒再恢复的实验仅处于准备阶段，尚未获准、也未执行。未改动其他网络 reason 值，没有修改 APN 或 MTU，也没有重启或切换网络。此次实验原始证据在仓库外的 `../evidence/nr_same_value_20261031`，包括 `one-shot-intent.json`、`setter-result.json`、`summary.json` 和 before/after 状态采集。
+
+## 手动重选网补充（2026-10-31）
+
+dev2 的一次 USER 同值重提交后，用户自行执行 LTE→5G 切换。电话日志记录了去掉 NR 和恢复 NR 的实际偏好变化；同一窗口的允许网络类型请求返回成功，但最终仍为 LTE，IMS 保持 WWAN 注册。N1 模式查询出现 `INTERNAL_ERR`，厂商记录响应无效；尚未确认它与 SA 注册失败的因果关系。助手没有再次切换网络或重启。
+
+该结果使“补一个自动激活动作即可恢复”的方案缺少依据。下一步先核对 N1 查询、厂商运营商配置选择和旧版日志；如需通过回退做对照，须明确恢复哪些旧载荷并另行安排重启。当前不追加未知键、APN/MTU 或卫星 Hook；dev2 继续作为未通过 5G SA 验收的候选保留。详细证据见 [dev2 实机验收记录](VALIDATION_DEV267_DEV2_20261031.md)。

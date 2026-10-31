@@ -60,7 +60,19 @@ PID 1 的 `/proc/1/mountinfo` 中没有以下目标路径对应的精确文件 b
 
 操作前后 crash buffer 文件均为空；已采集的 radio logcat、telephony debug 和 telephony registry 中未发现新的相关异常。此次没有采集 main 或 system buffer，因此本条只描述这些已采集的来源。缺少新的 RIL 请求或响应日志不能单独证明系统没有处理同值设置，也不能证明发生了网络激活。当前 LTE/IWLAN 观察不能证明配置缺失或 5G SA 已恢复。
 
-下一项“NR 位关闭 5 秒后恢复”的实验目前仅完成准备，尚未获得授权，也没有执行。本次同值提交没有改动其他 reason 值。本记录的操作证据位于仓库外 `../evidence/nr_same_value_20261031`，包括 `one-shot-intent.json`、`setter-result.json`、`summary.json` 及 before/after 状态采集。
+助手自动执行“NR 位关闭 5 秒后恢复”的实验仅完成准备，没有执行；用户选择自行切换，由助手只读采集。本次同值提交没有改动其他 reason 值。本记录的操作证据位于仓库外 `../evidence/nr_same_value_20261031`，包括 `one-shot-intent.json`、`setter-result.json`、`summary.json` 及 before/after 状态采集。
+
+### 用户手动 LTE→5G 切换（2026-10-31）
+
+用户报告手动切换后仍无法进入 5G。电话服务 LocalLog 确认目标订阅 USER 偏好发生两组去掉 NR、恢复 NR 的变化；这些事件已出现在 initial-phone 快照中，因此发生在轮询首样之前。轮询 19 次均为 `LTE,IWLAN`，四项 reason 值未再改变。不能据轮询值不变否定此前的手动操作。
+
+合并日志中 `SET_ALLOWED_NETWORK_TYPES_BITMAP` 的请求与成功响应使用相同序号 `[0822]`，请求前的有效网络类型包含 NR；该事件发生在同一窗口的无线电重新初始化期间，尚未逐项对应到每次 UI 操作。随后仍驻留 LTE，最终 slot 0 的 IMS 状态为 `REGISTERED(2)`，注册传输 WWAN。成功响应确认允许网络类型请求被接收，尚未观察到 NR SA 注册。
+
+同一窗口 `IS_N1_MODE_ENABLED [0820]` 返回 error 38／`INTERNAL_ERR`，厂商响应记录 `Invalid response`，框架记录 `Failed to Retrieve N1 Mode`。当前只确认查询失败，没有查明该失败是否阻止 SA 接入，也没有据此写入 N1 模式或未知厂商配置。
+
+采集已结束，助手没有调用网络类型 setter、重启或清空日志。连续日志最终写入约 2.4 MB，时间戳范围按 UTC+8 换算为 13:45:18.949–13:47:28.872；补充只读日志 dump 约 4.2 MB，整体首尾为 13:16:03.185–13:47:29.586。多 buffer 的整体首尾不能证明每个 buffer 在整个区间均完整保留。连续日志早期查看为零字节，结束后文件已有内容；最终结论采用已落盘文件。电话 LocalLog 的时间文字与 epoch 换算存在偏移，此处保留事件顺序，未直接把两者文字时间等同。
+
+证据位于仓库外 `../evidence/manual_nr_20261031_134520`。旧 `manual-switch-summary.json` 是采集中间快照，最终状态应读取 `capture-state.json`、`timeline.json`、final 快照与两份日志。5G SA 验收仍未通过，候选不发布。
 
 Settings 首页启动与可见性检查通过：启动命令返回 `Status: ok`，12 秒后 Settings Activity 为 Resumed、窗口处于焦点，设备已解锁；没有新 Settings 崩溃记录或组件解析异常。用户确认解锁后首页正常。检查记录 `networkChanged=false`、`componentStateChanged=false`、`settingsConfigurationChanged=false`。
 
