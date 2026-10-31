@@ -4,7 +4,13 @@
 
 适配 Google Pixel 10 全系列，实验性支持 Pixel 9 系列；要求原厂品牌及受支持型号，Android API 31 或以上。
 
-当前公开正式版为 [v2.6.6](https://github.com/iCassius/Pixel_5G_IMS_Enhanced/releases/tag/v2.6.6)。新候选为 **v2.6.7-dev2 / versionCode 41**，尚待验收和发布。该候选仅使用 CarrierConfig 六项增量，不再挂载四项 vendor/product 完整配置文件。当前设备证据仍显示 v2.6.7-dev1 完整包已安装；本轮没有安装新候选或重启，不能据此声称设备文件已经恢复为 ROM 原始内容，也没有新的通信业务验证。
+当前公开正式版为 [v2.6.6](https://github.com/iCassius/Pixel_5G_IMS_Enhanced/releases/tag/v2.6.6)。候选 **v2.6.7-dev2 / versionCode 41** 仍未发布，已获授权安装并完成一次重启。
+
+本次 radio 快照显示 LTE，未观察到 `NR_SA`，因此 5G SA 未通过本次验收。用户补充 dev1 开机后也曾出现相同的 LTE 附着现象，需通过飞行模式及 LTE→5G 手动重选才会激活；当前待受控重选网测试确认该触发因素。现有证据尚不能把 LTE 状态归因于完整载荷变化。NR 首选配置中包含 NR；只读 radio 快照同时记录 slot 0 的 IMS 已通过 WWAN 注册。最终验收结论暂缓，待受控重选网测试后更新。
+
+新开机记录显示框架模式健康、1 张卡的六项 CarrierConfig 读回通过；本次开机跳过四文件挂载，PID 1 的 mountinfo 没有四个目标路径的精确 bind 挂载，四个目标文件摘要均不同于 dev1 载荷。Settings 首页在解锁后通过可见性检查。
+
+四个配置文件的主机结构对照已完成，摘要见增量说明；当前 IMS 已连接，但运行时 APN 数据库是否采用这些条目尚未确认。主动通话、夜间功耗和 7200 秒 SIP 根因仍待验证。实机记录见 [dev2 实机验收记录](docs/VALIDATION_DEV267_DEV2_20261031.md)。
 
 ## 功能范围
 

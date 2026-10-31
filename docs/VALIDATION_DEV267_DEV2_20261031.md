@@ -1,0 +1,61 @@
+# v2.6.7-dev2 实机安装与单次重启验收记录
+
+日期：2026-10-31。候选源码提交：`bb6032d`。候选版本：`v2.6.7-dev2 / versionCode 41`，framework-only，未发布。候选包 SHA-256：`498b3e5bdfca7c202d594e6519126b9424a7d0df5bb49a43d58837ef565b0d33`。
+
+## 验收范围
+
+本记录覆盖获授权安装、一次重启和该次新开机后的模块文件、挂载、框架状态及卫星组件只读状态检查。候选安装前，设备运行 `v2.6.7-dev1 / versionCode 40`。
+
+298 项完整离线回归及包语义检查在主机和模拟环境中完成，见[增量修复说明](INCREMENTAL_FIX_20261031.md)。这些结果与下列手机开机证据分开记录。
+
+## 安装与启动
+
+- 安装回执确认安装包版本为 `v2.6.7-dev2 / versionCode 41`，摘要与本记录开头一致；回执记录本次只执行一次授权重启。
+- 重启后确认进入新 boot。活动模块目录的 13 项静态文件校验通过，dev1 的四项完整载荷路径均不存在。安装回执记录暂存时也有 13 项静态文件校验通过，四项旧载荷均无残留。
+- `post-fs-data` 开机记录为 `skipped / no_eligible_group`。dev2 包采用 framework-only，未提供四项完整载荷，因此本次未尝试四文件挂载符合包模式预期。
+
+## 四个目标文件与挂载状态
+
+PID 1 的 `/proc/1/mountinfo` 中没有以下目标路径对应的精确文件 bind 项；冲突检查报告的精确目标挂载项数量为 0。
+
+| 目标路径 | 本次启动读取的 SHA-256 | 与 dev1 对应载荷字节相同 |
+| --- | --- | --- |
+| `/vendor/firmware/carrierconfig/cfg.db` | `081dd5de6b755f4819f5ac4a127bd9ae6da3bf4b72dc0890324a92d7ecad8d8b` | 否 |
+| `/vendor/etc/open_carrier_info.dat` | `3704b6d7e0f9fe8c792d68dbb75c4001d26137cf4edf6f1f7d51c26175867a8f` | 否 |
+| `/product/etc/CarrierSettings/others.pb` | `a294daaec7bf2c507cb2065828581e05221fdaa66a77f9d2195d47148876249f` | 否 |
+| `/product/etc/CarrierSettings/default.pb` | `4f3b1bdff5c48397a419f1f7618512726dbce7b57c5cb76dd6ba5347ee5749f4` | 否 |
+
+这次比较确认四个目标文件都不再等于 dev1 模块提供的相应载荷字节。检查没有逐项审阅设备上厂商配置的全部内容，不能据此确认四个目标文件已完全等同原厂镜像。
+
+## 框架配置读回
+
+开机约 165 秒的健康快照为 `healthy`、`framework-only`，且状态数据新鲜。`mountCheckState=not_required`；挂载文件数、已验证文件数和消费者视图均为 `null`，因此该健康快照没有报告四文件挂载成功。
+
+新鲜的 status schema 4 快照记录一个目标订阅，六项受管键均与策略相符：
+
+- `vonr_on_by_default_bool=true`
+- `vonr_setting_visibility_bool=true`
+- `carrier_wfc_ims_available_bool=true`
+- `carrier_volte_available_bool=true`
+- `carrier_nr_availabilities_int_array=[1, 2]`
+- `vonr_enabled_bool=true`
+
+开机约 288 秒的这次状态快照为 `wrote=false`，表示该次检查没有发起写入。本次开机 39 秒时已经完成一次写入，审计记录见下节。
+
+## 卫星组件状态
+
+安装前后和重启后的 Settings 包状态均将 `SatelliteEligibilityJobService` 记录为显式启用，组件查询成功解析。本次安装和重启过程中没有修改该组件状态。Settings 页面启动与可见性结果见下节。
+
+## radio/IMS 状态、Settings 页面与待补充验证
+
+只读 radio 快照（`dev2-radio-summary.json`，本地时间 2026-10-31 13:21）记录 slot 0 的 canonical IMS 状态为 `REGISTERED(2)`，注册传输为 WWAN。该时点 RAT 为 LTE，未观察到 `NR_SA`；蜂窝数据承载与 IMS 承载均为 `CONNECTED`，两者 MTU 均为 1500。IMS 注册与承载连接不能作为 5G SA 或 VoNR 验收结果，因此 5G SA 未通过本次验收。
+
+模块写入审计记录开机 39 秒时一次 `persistent=false` attempt 和一次 `readback_passed`，失败数为 0；开机 288 秒的最新状态快照为 `wrote=false`，没有重复写入。本次安装后没有再安装、重启、切换网络或主动通话。NR 首选配置已确认包含 NR，但最新 radio 快照仍显示 LTE。用户补充，dev1 开机后也曾出现相同的 LTE 附着现象，需经飞行模式及 LTE→5G 手动重选才会激活；本次 dev2 未做受控重选网测试，待验证该激活触发因素。现有证据尚不能把 LTE 状态归因于完整载荷变化。四个系统原文件已采集至 `../evidence/dev267_dev2_install_20261031/current-system-files/`，并完成主机结构对照，摘要见 [`dev2-stock-delta-summary.md`](../../evidence/dev2-stock-delta-summary.md)。当前 IMS 已连接，但配置文件不能说明运行时 APN 数据库实际采用了哪些条目。最终验收结论暂缓，待受控重选网测试后更新。
+
+Settings 首页启动与可见性检查通过：启动命令返回 `Status: ok`，12 秒后 Settings Activity 为 Resumed、窗口处于焦点，设备已解锁；没有新 Settings 崩溃记录或组件解析异常。用户确认解锁后首页正常。检查记录 `networkChanged=false`、`componentStateChanged=false`、`settingsConfigurationChanged=false`。
+
+主动通话仍未验证。该候选仍未发布；本轮没有夜间功耗观察，也没有验证 7200 秒 SIP 到期是否造成掉线或已得到修复。
+
+298 项主机离线回归只记录候选在主机与模拟环境中的检查结果；本记录只记录一次手机开机窗口中的观察。两类证据保持分开。
+
+结构化实机证据位于仓库外的 `../evidence/dev267_dev2_install_20261031`：`install-receipt.json`、`postboot-summary.json`、`postboot-boot-mount.json`、`postboot-health-inspection.json`、`postboot-automatic-status.json`、`postboot-proc1-mountinfo.txt`、`postboot-target-hashes.json`、`postboot-old-payload-check.json`、`postboot-settings-component.json`、`settings-launch-summary.json`、`dev2-radio-summary.json` 和 `current-system-files/`。本记录不含设备序列号或 boot ID。
