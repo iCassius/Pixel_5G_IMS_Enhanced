@@ -72,7 +72,19 @@ PID 1 的 `/proc/1/mountinfo` 中没有以下目标路径对应的精确文件 b
 
 采集已结束，助手没有调用网络类型 setter、重启或清空日志。连续日志最终写入约 2.4 MB，时间戳范围按 UTC+8 换算为 13:45:18.949–13:47:28.872；补充只读日志 dump 约 4.2 MB，整体首尾为 13:16:03.185–13:47:29.586。多 buffer 的整体首尾不能证明每个 buffer 在整个区间均完整保留。连续日志早期查看为零字节，结束后文件已有内容；最终结论采用已落盘文件。电话 LocalLog 的时间文字与 epoch 换算存在偏移，此处保留事件顺序，未直接把两者文字时间等同。
 
-证据位于仓库外 `../evidence/manual_nr_20261031_134520`。旧 `manual-switch-summary.json` 是采集中间快照，最终状态应读取 `capture-state.json`、`timeline.json`、final 快照与两份日志。5G SA 验收仍未通过，候选不发布。
+证据位于仓库外 `../evidence/manual_nr_20261031_134520`。`manual-switch-summary.json` 在采集期间曾为中间快照，复核后已更新为 complete；最终状态同时依据 `capture-state.json`、`timeline.json`、final 快照与两份日志。5G SA 验收仍未通过，候选不发布。
+
+### 重连后的只读复查（2026-10-31 20:19 起）
+
+用户重新连接并解锁后，当前数据 RAT 仍为 LTE，slot 0 canonical IMS 状态仍为 `REGISTERED(2)`。当前六项配置符合策略，四项 allowed-network-types reason 与此前相同且均包含 NR。开机约 7 小时的模块审计仍只有开机 39 秒的一次 attempt 和一次 readback_passed，未增加配置写入。
+
+运行时首选上网 APN 的显示名为 `ctlte`，protocol 为 IPV4V6，roaming protocol 为 IP，MTU/MTU v4/MTU v6 为 0，network_type_bitmask 为 0；该结果没有修改 APN，也没有把 MTU=0 当作实际链路 MTU。厂商无线电进程的文件描述符指向 `/vendor/firmware/carrierconfig/cfg.db`，确认进程打开了该文件，尚不能据此确认它选用了哪个 carrier 配置行。
+
+属性 `persist.vendor.radio.config.carrier_config_dir` 指向的 `/mnt/vendor/modem_img/images/default/confpack` 不存在，RIL 进程根目录下也未找到该路径；当前实际 `/vendor/firmware/carrierconfig` 下有 cfg.db、confseqs、manifests 及映射文件。未确认属性路径在当前版本中的用途，因此没有创建目录或改写该属性。最新日志缓冲区中没有找到 N1 查询结果，不能用当前缓冲区替代较早的失败记录。
+
+已把当前 dev2 安装目录以只读流导出至电脑，备份 tar 可解析，module.prop 为 versionCode 41；旧 dev1 回退 ZIP 的摘要再次核验通过。没有执行回退。本轮证据位于 `../evidence/nr_current_20261031_201953`，未更改网络、模块或卫星组件状态，也没有重启。
+
+手机实际 `/system/framework/telephony-common.jar` 已只读拉取至电脑，SHA-256 为 `4b9e090be120621496bcf1818b25c44f8a3e311d825e38a3991b1ab3093304ac`。REA Android 工具拒绝 JAR 输入后，改用已有 Android SDK 37 的 dexdump 读取原始 classes.dex，此部分属于普通工具反汇编结果。GsmCdmaPhone 的实际 N1 查询响应分支在 exception 非空或结果无效时记录 `Failed to Retrieve N1 Mode` 并结束，不调用 `maybeUpdateModemN1Mode`；成功取得布尔状态后才缓存状态、判断是否需要设置 N1。所核对的 N1 方法没有功能开关分支。该控制流程能解释日志中查询失败后这条路径没有继续设置，但无法确认当时基带 N1 的真实状态，也无法独立证明 LTE 驻留的原因。
 
 Settings 首页启动与可见性检查通过：启动命令返回 `Status: ok`，12 秒后 Settings Activity 为 Resumed、窗口处于焦点，设备已解锁；没有新 Settings 崩溃记录或组件解析异常。用户确认解锁后首页正常。检查记录 `networkChanged=false`、`componentStateChanged=false`、`settingsConfigurationChanged=false`。
 
