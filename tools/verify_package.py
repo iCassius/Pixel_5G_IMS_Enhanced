@@ -35,8 +35,12 @@ def verify(path,official=False):
         if manifest['module_version']!=props['version']:raise ValueError('Version mismatch')
         if 'profile.conf' in names or 'common' in policy or 'vcrbt' in policy:raise ValueError('Legacy video policy present')
         full=manifest['payload']=='experimental-pixel9-10'
+        framework=manifest['payload']=='framework-only'
+        version_code=int(props['versionCode'])
+        if not full and not framework:raise ValueError('Unknown package payload mode')
+        if version_code>=41 and not framework:raise ValueError('New candidates must use framework-only packages')
         if official:
-            if not full or path.name!='Pixel_5G_IMS_Enhanced-'+props['version']+'.zip':raise ValueError('Official package must include audited modem/PB payloads')
+            if path.name!='Pixel_5G_IMS_Enhanced-'+props['version']+'.zip':raise ValueError('Invalid official package name')
             if not props['updateJson'].endswith('/updates/update-framework.json'):raise ValueError('Wrong official update feed')
         if policy.get('compatibilityMode')!='pixel9_10_experimental':raise ValueError('Wrong compatibility mode')
         if 'early-modem.sh' in names:raise ValueError('Retired modem attestation shipped')
@@ -60,8 +64,13 @@ def verify(path,official=False):
                             if [f.value for f in fields(entry.value) if f.number==5 and f.wire==0]!=[1]:raise ValueError('Native video disabled')
                             found+=1
             if found!=1:raise ValueError('Native-video check missing or ambiguous')
-        elif any(name in names for name in PAYLOADS.values()):raise ValueError('Unexpected proprietary payload in framework build')
-        return {'version':props['version'],'versionCode':int(props['versionCode']),'payload':manifest['payload'],
+        elif framework:
+            if policy.get('full_files')!={}:raise ValueError('Framework-only package must not define full-file payloads')
+            if 'full-files.tsv' not in names or package.read('full-files.tsv')!=b'':raise ValueError('Framework-only file baseline must be empty')
+            if any(name in PAYLOADS.values() or name.rstrip('/') in ('vendor_override','product_override') or
+                   name.startswith(('vendor_override/','product_override/')) for name in names):
+                raise ValueError('Unexpected proprietary payload in framework build')
+        return {'version':props['version'],'versionCode':version_code,'payload':manifest['payload'],
                 'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'nativeVideoChecked':full}
 
 if __name__=='__main__':

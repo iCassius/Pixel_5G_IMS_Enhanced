@@ -1,56 +1,46 @@
 # 适用范围与运行条件
 
-v2.6.6 适配 Pixel 10 全系列，实验性支持 Pixel 9 系列；其他系列提示安装失败。维护者 iCassius，保留原作者 Sun_Dream 和原始来源。
+公开正式版为 v2.6.6。待验收候选为 **v2.6.7-dev2 / versionCode 41**；候选尚未安装、重启或完成设备验证。当前设备取证仍记录 v2.6.7-dev1 完整包和四项文件挂载，不能把候选源码的模式变化写成设备已经恢复 ROM 原始文件。
 
-## 安装
+## 设备范围
 
-要求制造商 Google、品牌 google，型号为 Pixel 9、9 Pro、9 Pro XL、9 Pro Fold、9a，或 Pixel 10、10 Pro、10 Pro XL、10 Pro Fold、10a。Android API 最低为 31（DEX 运行要求），没有版本上限。其他型号拒绝安装，后台和配置助手也重复检查。
+要求制造商 Google、品牌 google、型号为 Pixel 9、9 Pro、9 Pro XL、9 Pro Fold、9a，或 Pixel 10、10 Pro、10 Pro XL、10 Pro Fold、10a；Android API 最低 31。Pixel 10 全系列属于适配范围，Pixel 9 系列属于实验性支持。型号准入不等于逐型号实机验证。
 
-## 专用文件挂载
+## v2.6.7-dev2 候选包模式
 
-正式载荷包包含 cfg.db、open_carrier_info.dat、others.pb、default.pb。按设备系列选择，不限制基带字符串，也不要求系统原文件的摘要在历史清单内；g5400c、g5400i、未知或尚未就绪的基带均不阻止挂载。不再核验 modem 分区、镜像、CBD 程序及启动脚本。
+候选仅使用框架 CarrierConfig 增量，不包含并且不挂载以下完整文件：`cfg.db`、`open_carrier_info.dat`、`others.pb`、`default.pb`。构建候选时不得生成私有完整载荷包。
 
-vendor 和 product 两组独立检查，各组的两个目标文件必须存在且可读。模块自身检测脚本、策略、目标表及载荷仍核验 SHA256。挂载仅在 CBD、Zygote 启动前、系统尚未完成开机且当前挂载命名空间与 init 一致时进行，没有晚期补挂。
+当前设备仍运行 dev1 完整包。候选安装与重启之前，设备上的四个挂载仍然存在；本地文件或后续健康卡片不能证明当前设备已恢复原厂文件。安装框架模式候选后，自检会跳过文件和消费者视图检查，并将挂载状态标为 `not_required`；框架六项通过不表示消费者解析、采用配置或通信业务成功。
 
-使用新的 /dev 会话镜像执行 bind mount，验证镜像内容、SELinux 上下文及挂载内容。相同内容跳过，不覆盖内容不同的已有挂载；失败逆序撤销本次新增挂载，撤销失败保留镜像。
+## CarrierConfig 参数
 
-这些检查证明文件部署结果，不证明跨机型配置兼容，也不证明消费者已解析或采用配置。Pixel 10 全系列是适配范围，Pixel 9 系列是实验支持范围，两者均不等于逐型号实机验证。
+候选只允许下列六项既有、类型正确的参数：
 
-## 框架参数与幂等
+- `carrier_volte_available_bool`
+- `carrier_wfc_ims_available_bool`
+- `vonr_enabled_bool`
+- `vonr_on_by_default_bool`
+- `vonr_setting_visibility_bool`
+- `carrier_nr_availabilities_int_array`
 
-仅处理移动 46000／46002／46004／46007／46008、联通 46001／46006／46009、电信 46003／46005／46011、广电 46015 的就绪订阅；国际卡和未知 PLMN 跳过框架修改。专用文件挂载是系统级操作，不按 SIM 隔离。
+只处理国内白名单 MCC/MNC：移动 46000／46002／46004／46007／46008，联通 46001／46006／46009，电信 46003／46005／46011，广电 46015。仅从系统返回的活动订阅读取配置；槽位 SIM 必须为 `LOADED`，CarrierConfig 必须已识别。写入前复核订阅号、槽位、真实 CarrierId、MCC/MNC、SIM 状态及通话空闲，再读回配置。国际卡、未知 PLMN、空槽和未就绪 SIM 不进入写入。
 
-只选择实际存在且类型正确的 carrier_volte_available_bool、carrier_wfc_ims_available_bool、vonr_enabled_bool、vonr_on_by_default_bool、vonr_setting_visibility_bool、carrier_nr_availabilities_int_array。未知 NR 枚举保留。写入前重新检查订阅身份、SIM、运营商配置及通话空闲；原值符合则不写，写入使用 persistent=false 并读回验证。定期维护和挂载分别加锁。
+Boolean 键只有在系统当前值存在且类型为 Boolean 时才参与增量。NR 数组只有在当前值存在、类型为 `int[]` 且所有枚举均为 1 或 2 时才参与增量；未知枚举保留。目标值已收敛时不调用覆写接口。真实写入采用 `persistent=false`，并执行限频及读回。
 
-不清空其他模块的覆盖，不清理历史持久覆盖。禁用或卸载后重启撤销本版挂载及非持久覆盖。彩铃与视频专项功能继续由 PixelVcrbt 管理。
+维护由 supervisor 轮询活动订阅，不新增双卡广播监听器、空槽 RIL 探测、LSPosed Hook 或手动 CarrierConfig 广播。候选启动 SIM 等待为每 10 秒检查一次、最多 12 次；到期后转入 120 秒复查周期。调用框架覆写后，上游 Android CarrierConfigLoader 会合并覆写并更新订阅数据库，后续系统通知由系统路径处理；模块不自行发送该广播。
 
-## 自检
+## Satellite 组件边界
 
-自检关联本次开机和模块清单，检查四项载荷在 init、cbd、rild_exynos、IMS、phone 和 carrier 进程中的可见性，以及所有目标订阅的六项框架参数。绿勾只表示挂载和框架读回通过；Pixel 9 的卡片附加实验适配提示。原文件已符合载荷且本次开机记录为 already_identical 时，无需独立挂载项，也可通过检查。不再以固定基带判断健康状态。
+模块不对 `SatelliteEligibilityJobService` 执行 `pm enable` 或 `pm disable`。2026-10-31 取证在 Settings 包状态中看到 User 0 的 `enabledComponents` 含该服务，显式组件查询可解析，JobScheduler 快照也列出 Job 108；捕获的崩溃缓冲仍保留此前 12 条“non-existent component”异常。此次检查没有启动 Settings，也没有修改组件状态，因此不能仅凭当前状态断定 Settings 页面或后续作业已通过验证。
 
-框架状态使用 statusSchema=3，自检状态使用 schema=2。mountedFiles 表示实际独立挂载且内容通过的数量，verifiedFiles 包含原文件已相同的情况；mountCheckPerformed=false 时这两个数量和 consumerViewsVerified 为 null，卡片显示未检查。状态包含 compatibilityMode=pixel9_10_experimental、firmwareValidation=not_performed；observedBaseband 仅记录观测值。consumerLoad 和 businessValidation 继续表示尚未证明消费者采用配置及真实业务结果。旧版读取方需要适配新字段，不能依赖已移除的 runtimeModemMatches、modemBaseline、allowedFilesMatch 等字段。
+只有设备证据同时确认该服务被禁用、Settings 因其无法解析而发生对应异常，并且先保存原组件状态后，才考虑单组件恢复。恢复操作不属于模块自动策略。
 
-更新期间，只有存在 update 标记、活动目录仅 module.prop 不符、完整暂存包符合其清单、活动 module.prop 与暂存包完全一致且模块 ID／版本元信息一致时，才识别为等待重启。暂存包缺失、损坏、核心文件或载荷异常仍报错。integrityDifferences 保留版本信息差异，updatePending 单独记录；未完成检查不能回报文件丢失。升级后仍需重启，旧记录不能证明新版本挂载成功。
+## APN、MTU、P-CSCF 与注册计时器
 
-## 挂载中断
+候选不修改 APN、MTU 或 P-CSCF。10 月 31 日网络快照中，通用数据承载 `rmnet1` 的 MTU 为 1450，IMS 承载 `rmnet2` 的 MTU 为 1500；它们属于不同承载，数值不同本身不能证明错误。取证日志记录到 P-CSCF，但具体值已脱敏；没有 REGISTER 的 Expires 响应值可供核验。SIP REGISTER 的注册有效期由 REGISTER/Registrar 交换决定，`Session-Expires` 属于独立的会话刷新机制。CarrierConfig、不同承载 MTU 或 `LOST_CONNECTION` 标签本身都不足以推导应改的值。详见[增量修复说明](INCREMENTAL_FIX_20261031.md)。
 
-挂载锁记录 PID 和进程启动时间。可确认原进程已退出或 PID 已被复用时，串行回收失效锁；无法确认拥有者时保持拒绝执行，重启清理 /dev 锁。第一次 bind 前写入含本次 boot ID 的事务意图，成功提交开机记录后清除；正常回滚完成也清除。SIGKILL 无法执行回滚，未完成意图会被自检和后续调用识别，提示重启，不执行晚期补挂或卸载。重启后按新的 boot ID 重新挂载。
+## 状态与验证边界
 
-并发回收标记也位于 /dev；如果进程恰好在创建锁、写入拥有者或回收标记期间被强杀，可能需要重启，不能声称所有强制终止场景都能原地自动恢复。
+框架模式健康卡片只报告框架六项参数的读回结果。候选状态需关联当前开机的 boot-mount 记录及模块清单；缺少、过期或中断的记录不能产生健康状态。文件挂载检查为 `not_required`，文件计数与消费者视图留空，不显示“文件 4/4”。`consumerLoad` 仍表示未证明消费者解析或应用配置，`businessValidation` 仍表示未测试实际业务。
 
-## 验证范围
-
-此前 v2.6.5 在 Pixel 10 Pro XL 上验证过早期挂载、框架读回及 5G SA／IMS over NR 注册。本版改变了准入规则，旧结果不能替代新版或其他型号的安装、开机和通信验证。历史调查见 BOOT_MOUNT_RESEARCH.md、VALIDATION.md。
-
-
-## v2.6.7-dev1 的框架写入保护
-
-框架状态使用 statusSchema=4。读取到现有参数后，只生成五项 IMS／VoNR 布尔键与已知 NR 数组；政策文件和实际 Binder 写入点都校验完整白名单。satellite_、carrier_supported_satellite_、图标显示或其他键会被拒绝，且没有全量清空或手动发送 CarrierConfig 广播的路径。已收敛时只读，候选正常复查间隔为 120 秒。
-
-实际写入前再次核对订阅、SIM、通话状态和已识别运营商配置，重新读取以吸收同时发生的系统更新。只有仍需修改时才申请限额：每订阅间隔至少 300 秒，滚动 1800 秒内最多 3 次，全部订阅合计最多 6 次。/dev/enable_pixel_5g_write_guard/state.bin 在 Binder 调用前持久记录尝试；即使调用失败、读回超时或进程被终止，该次尝试仍计数。新 boot ID 重置合法旧记录；同次开机的未来时间、损坏、截断、超大状态或锁冲突都会暂停写入。人工 apply 也执行同一保护，status 不准备或修改保护目录。
-
-近期实际写入的 attempt／readback_passed／write_or_readback_failed 事件保存在同目录 write-events.json，最多 64 条，仅含开机标记、时间、订阅摘要、公开键名和错误类型。protectedConfigDigest 只观测 satellite／ntn 字段，protectedConfigChanged 记录读回期间是否发生变化；模块从不将这些字段放入写入 bundle。系统同时更新配置时，需结合时间线分析变化来源。
-
-writeDeferred、writeGuardReason、nextAllowedWriteElapsedSeconds 和自检提示用于区分等待限额与保护状态损坏。限额保护只约束本模块的写入尝试，其他系统组件的作业调度仍由系统负责。模块不会自行禁用 SatelliteEligibilityJobService。本次未新增 APN、MTU 或 P-CSCF 调整，四项既有载荷保持原样。
-
-只读取证工具为 tools/collect_power_audit.py，默认将原始日志写到仓库外的 evidence 目录。--battery-history 可另存电池历史，区分作业启动和停止，保留原始时间域，不将高射频标记直接归因给作业。
+2026-10-31 设备快照仍为 dev1，系统显示四项文件挂载通过、框架六项读回通过。新候选尚未在设备运行；没有新的 VoNR 通话、长期运行或功耗验证。10 月 28 日与 10 月 31 日证据属于不同开机和不同采集窗口，计数不得合并。

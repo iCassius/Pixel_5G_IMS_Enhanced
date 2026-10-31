@@ -90,6 +90,8 @@ def main():
     check('power audit real-format parsers',True)
     from service_test import run as test_supervisor
     test_supervisor(ROOT,BASH,fixture,execute,write,sha,check)
+    from package_mode_test import run as test_package_modes
+    test_package_modes();check('framework-only build and historical package compatibility',True)
     test_payload();check('lossless native-video payload correction',True)
     repo='iCassius/Pixel_5G_IMS_Enhanced';tag='v2.6.2'
     prefix='https://github.com/'+repo+'/releases/download/'+tag+'/'

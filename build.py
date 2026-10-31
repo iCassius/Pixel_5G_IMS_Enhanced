@@ -1,7 +1,6 @@
-"""Build standalone source; optional private payloads are never required or published by default."""
+"""Build framework-only source packages."""
 import argparse, hashlib, json, os, pathlib, re, shutil, subprocess, tempfile, zipfile
 from runtime import android_sdk, java_tool
-from tools.payload import restore_native_video
 ROOT=pathlib.Path(__file__).resolve().parent
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def write(path,text):path.write_text(text,encoding='utf-8',newline='\n')
@@ -11,15 +10,15 @@ def main():
     parser.add_argument('--official-release',action='store_true')
     parser.add_argument('--update-repository',default='iCassius/Pixel_5G_IMS_Enhanced')
     args=parser.parse_args()
-    if args.official_release and not args.with_private_payload:
-        parser.error('Full package requires modem and CarrierSettings payloads')
+    if args.with_private_payload:
+        parser.error('Private payload builds are no longer supported; only framework-only packages are available')
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',args.update_repository):
         parser.error('Expected GitHub owner/repository')
     props=dict(line.split('=',1) for line in (ROOT/'module/module.prop').read_text(encoding='utf-8').splitlines() if '=' in line)
     version=props['version'];version_code=int(props['versionCode'])
     if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?',version) or version_code<=0:
         parser.error('Invalid module version/versionCode')
-    label='framework' if args.official_release or not args.with_private_payload else 'private-mustang-base'
+    label='framework'
     sdk=android_sdk()
     jar=sdk/'platforms/android-36.1/android.jar'
     d8=sdk/'build-tools/35.0.0'/('d8.bat' if os.name=='nt' else 'd8')
@@ -33,37 +32,19 @@ def main():
         subprocess.run([str(d8),'--min-api','31','--lib',str(jar),'--output',str(classes),*[str(p) for p in classes.glob('*.class')]],check=True)
         shutil.copy2(classes/'classes.dex',mod/'override.dex')
         policy=json.loads((mod/'policy.json').read_text(encoding='utf-8'))
+        policy['description']='Six managed framework CarrierConfig keys only; no modem or carrier settings files are bundled.'
         policy['full_files']={}
-        paths={'/vendor/firmware/carrierconfig/cfg.db':'vendor_override/cfg.db',
-            '/vendor/etc/open_carrier_info.dat':'vendor_override/open_carrier_info.dat',
-            '/product/etc/CarrierSettings/others.pb':'product_override/others.pb',
-            '/product/etc/CarrierSettings/default.pb':'product_override/default.pb'}
-        if args.with_private_payload:
-            private=ROOT/'private/payloads'
-            for target,relative in paths.items():
-                candidate=private/'base'
-                manifest=json.loads((candidate/'manifest.json').read_text(encoding='utf-8'))
-                if sha(candidate/relative)!=manifest['outputs'][relative]['sha256']:
-                    raise RuntimeError('Private payload hash mismatch: '+relative)
-                policy['full_files'][target]=[sha(candidate/relative)]
-            for directory in ('vendor_override','product_override'):
-                shutil.copytree(private/'base'/directory,mod/directory)
-            # Repair the inherited native-video disable without importing any VCRBT policy.
-            others=mod/'product_override/others.pb'
-            others.write_bytes(restore_native_video(others.read_bytes()))
-            for target,relative in paths.items():
-                policy['full_files'][target]=sorted(set(policy['full_files'][target]+[sha(mod/relative)]))
         write(mod/'policy.json',json.dumps(policy,ensure_ascii=False,indent=2)+'\n')
         write(mod/'full-files.tsv',''.join(('vendor' if path.startswith('/vendor/') else 'product')+' '+path+' '+','.join(hashes)+'\n' for path,hashes in policy['full_files'].items()))
         shutil.copy2(ROOT/'docs/COMPATIBILITY.md',mod/'COMPATIBILITY.md')
         manifest={'module_version':version,'maintainer':'iCassius','original_author':'Sun_Dream',
-            'payload':'experimental-pixel9-10' if args.with_private_payload else 'framework-only','outputs':{}}
+            'payload':'framework-only','outputs':{}}
         for path in sorted(mod.rglob('*')):
             if path.is_file():manifest['outputs'][path.relative_to(mod).as_posix()]={'sha256':sha(path),'size_bytes':path.stat().st_size}
         write(mod/'manifest.json',json.dumps(manifest,indent=2)+'\n')
-        out=ROOT/'dist'/('release' if args.official_release else ('private' if args.with_private_payload else 'development'))/version
+        out=ROOT/'dist'/('release' if args.official_release else 'development')/version
         out.mkdir(parents=True,exist_ok=True)
-        archive=out/(props['name']+'-'+version+('-'+label if args.with_private_payload and not args.official_release else '')+'.zip')
+        archive=out/(props['name']+'-'+version+'.zip')
         with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as result:
             for path in sorted(mod.rglob('*')):
                 if path.is_file():

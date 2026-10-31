@@ -100,20 +100,97 @@ class PowerAuditParserTests(unittest.TestCase):
         service = "com.android.settings.network.telephony.satellite.quicksettings.SatelliteEligibilityJobService"
         disabled = "User 0:\n  disabledComponents:\n    " + service + "\n  enabledComponents:\n    com.example.OtherService"
         parsed = power_audit.parse_package_disabled_components(disabled)
+        self.assertTrue(parsed["user0SectionFound"])
         self.assertTrue(parsed["disabledComponentsFieldFound"])
         self.assertTrue(parsed["satelliteEligibilityJobServiceListedDisabled"])
+        self.assertFalse(parsed["satelliteEligibilityJobServiceListedEnabled"])
+        self.assertEqual(parsed["explicitComponentState"], "disabled")
         self.assertEqual(parsed["enabledState"], "disabled")
 
         enabled_only = "User 0:\n  disabledComponents:\n  enabledComponents:\n    " + service
         parsed = power_audit.parse_package_disabled_components(enabled_only)
         self.assertFalse(parsed["satelliteEligibilityJobServiceListedDisabled"])
-        self.assertEqual(parsed["enabledState"], "not_listed")
+        self.assertTrue(parsed["satelliteEligibilityJobServiceListedEnabled"])
+        self.assertEqual(parsed["explicitComponentState"], "enabled")
 
         similar = service + "Compat"
         parsed = power_audit.parse_package_disabled_components(
             "User 0:\n  disabledComponents:\n    " + similar + "\n  enabledComponents: []"
         )
         self.assertFalse(parsed["satelliteEligibilityJobServiceListedDisabled"])
+        self.assertFalse(parsed["satelliteEligibilityJobServiceListedEnabled"])
+
+    def test_package_component_state_uses_user_zero_and_ignores_other_users(self):
+        service = "com.android.settings.network.telephony.satellite.quicksettings.SatelliteEligibilityJobService"
+        text = (
+            "User 0:\n"
+            "  disabledComponents: []\n"
+            "  enabledComponents:\n"
+            "    com.android.settings/.network.telephony.satellite.quicksettings.SatelliteEligibilityJobService\n"
+            "User 10:\n"
+            "  disabledComponents:\n"
+            f"    {service}\n"
+            "  enabledComponents: []\n"
+        )
+        parsed = power_audit.parse_package_disabled_components(text)
+        self.assertEqual(parsed["explicitComponentState"], "enabled")
+        self.assertTrue(parsed["satelliteEligibilityJobServiceListedEnabled"])
+        self.assertFalse(parsed["satelliteEligibilityJobServiceListedDisabled"])
+
+        other_user_only = (
+            "User 0: ceDataInode=1 installed=true\n"
+            "User 10:\n  disabledComponents:\n    " + service
+        )
+        parsed = power_audit.parse_package_disabled_components(other_user_only)
+        self.assertTrue(parsed["user0SectionFound"])
+        self.assertFalse(parsed["disabledComponentsFieldFound"])
+        self.assertEqual(parsed["explicitComponentState"], "unknown")
+
+    def test_package_component_state_is_unknown_without_user_zero_component_fields(self):
+        parsed = power_audit.parse_package_disabled_components(
+            "User 0: ceDataInode=1 installed=true\nUser 10:\n  enabledComponents: []"
+        )
+        self.assertEqual(parsed["explicitComponentState"], "unknown")
+        self.assertEqual(parsed["enabledState"], "unknown")
+
+    def test_nonexistent_service_exceptions_are_attributed_and_deduplicated_across_buffers(self):
+        service = "com.android.settings/com.android.settings.network.telephony.satellite.quicksettings.SatelliteEligibilityJobService"
+        exception = (
+            "10-31 08:33:27.807 24610 26669 E AndroidRuntime: "
+            "java.lang.IllegalArgumentException: Tried to schedule job for non-existent component: "
+            f"ComponentInfo{{{service}}}"
+        )
+        stack = "\n".join(
+            [
+                "\tat android.app.JobSchedulerImpl.schedule(JobSchedulerImpl.java:91)",
+                "\tat com.android.settings.network.telephony.satellite.quicksettings.SatelliteEligibilityJobService$Companion.schedule(SatelliteEligibilityJobService.kt:123)",
+                "\tat com.android.settings.network.telephony.satellite.quicksettings.SatelliteTileStateReceiver$Companion.scheduleEligibilityJob(SatelliteTileStateReceiver.kt:209)",
+                "\tat com.android.settings.network.telephony.satellite.quicksettings.SatelliteTileStateReceiver.handleSubscriptionOrConfigChanged(SatelliteTileStateReceiver.kt:141)",
+            ]
+        )
+        similar_service = exception.replace("SatelliteEligibilityJobService}", "SatelliteEligibilityJobServiceCompat}")
+        summary = power_audit.summarize_capture_texts(
+            {
+                "logcat_crash": exception + "\n" + stack,
+                "logcat_main": exception,
+                "logcat_system": exception + "\n" + similar_service,
+                "logcat_events": "10-31 08:33:28.000 I AndroidRuntime: IllegalArgumentException: non-existent component",
+            }
+        )
+        parsed = summary["satelliteNonexistentComponentExceptions"]
+        self.assertEqual(parsed["deduplicatedIncidentCount"], 1)
+        self.assertEqual(parsed["bySource"]["logcat_crash"]["matchingExceptionCount"], 1)
+        self.assertEqual(parsed["bySource"]["logcat_main"]["matchingExceptionCount"], 1)
+        self.assertEqual(parsed["bySource"]["logcat_system"]["matchingExceptionCount"], 1)
+        self.assertEqual(parsed["bySource"]["logcat_events"]["matchingExceptionCount"], 0)
+        event = parsed["events"][0]
+        self.assertEqual(event["sources"], ["logcat_crash", "logcat_main", "logcat_system"])
+        self.assertIn(
+            "com.android.settings.network.telephony.satellite.quicksettings.SatelliteEligibilityJobService$Companion.schedule(SatelliteEligibilityJobService.kt:123)",
+            event["stackFrames"],
+        )
+        self.assertNotIn("24610", repr(parsed))
+        self.assertNotIn("26669", repr(parsed))
 
     def test_root_shell_compound_command_is_quoted_as_one_remote_argument(self):
         command = "if [ -r /dev/example/write-events.json ]; then cat /dev/example/write-events.json; else exit 44; fi"

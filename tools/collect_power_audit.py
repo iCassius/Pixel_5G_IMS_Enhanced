@@ -347,47 +347,230 @@ def parse_write_events(text: str) -> dict[str, Any]:
 
 
 def parse_package_disabled_components(text: str) -> dict[str, Any]:
-    """Report only whether the target service appears in disabledComponents."""
-    field_found = False
-    disabled_lines: list[str] = []
-    in_disabled = False
-    disabled_indent: int | None = None
-    for line in text.splitlines():
-        field = _PACKAGE_FIELD.match(line)
-        if field and field.group("name").lower() == "disabledcomponents":
-            field_found = True
-            disabled_indent = len(field.group("indent"))
-            tail = field.group("tail").strip()
-            in_disabled = tail not in {"[]", "null"}
-            if not tail:
-                in_disabled = True
-            if tail and tail not in {"[]", "null"}:
-                disabled_lines.append(tail)
+    """Report this service's explicit component override for User 0 only."""
+    lines = text.splitlines()
+    user_header = re.compile(r"^(?P<indent>\s*)User\s+(?P<user_id>\d+)\s*:")
+    user_zero_blocks: list[list[str]] = []
+    current: list[str] | None = None
+    current_indent = 0
+    for line in lines:
+        header = user_header.match(line)
+        if header:
+            if current is not None:
+                user_zero_blocks.append(current)
+            current = [] if header.group("user_id") == "0" else None
+            current_indent = len(header.group("indent"))
             continue
-        if not in_disabled:
-            continue
-        if not line.strip():
+        if current is None:
             continue
         line_indent = len(line) - len(line.lstrip())
-        same_level_field = field is not None and line_indent == disabled_indent
-        if same_level_field or line_indent <= (disabled_indent or 0):
-            in_disabled = False
+        if line.strip() and line_indent <= current_indent:
+            user_zero_blocks.append(current)
+            current = None
             continue
-        disabled_lines.append(line.strip())
+        current.append(line)
+    if current is not None:
+        user_zero_blocks.append(current)
 
-    listed = any(
-        _SATELLITE_SERVICE_FQN.search(line) or _target_component(line)
-        for line in disabled_lines
-    )
-    component_tokens: set[str] = set()
-    for line in disabled_lines:
-        component_tokens.update(match.group(0) for match in _COMPONENT.finditer(line))
-        component_tokens.update(match.group(0) for match in _SATELLITE_SERVICE_FQN.finditer(line))
+    def component_field(block: list[str], name: str) -> tuple[bool, list[str]]:
+        found = False
+        values: list[str] = []
+        for index, line in enumerate(block):
+            field = _PACKAGE_FIELD.match(line)
+            if not field or field.group("name").lower() != name.lower():
+                continue
+            found = True
+            field_indent = len(field.group("indent"))
+            tail = field.group("tail").strip()
+            if tail and tail.lower() not in {"[]", "null"}:
+                values.append(tail)
+            if tail:
+                continue
+            for child in block[index + 1 :]:
+                if not child.strip():
+                    break
+                child_indent = len(child) - len(child.lstrip())
+                child_field = _PACKAGE_FIELD.match(child)
+                if child_indent <= field_indent or (
+                    child_field and len(child_field.group("indent")) == field_indent
+                ):
+                    break
+                values.append(child.strip())
+        return found, values
+
+    enabled_field_found = False
+    disabled_field_found = False
+    enabled_lines: list[str] = []
+    disabled_lines: list[str] = []
+    for block in user_zero_blocks:
+        found, values = component_field(block, "enabledComponents")
+        enabled_field_found |= found
+        enabled_lines.extend(values)
+        found, values = component_field(block, "disabledComponents")
+        disabled_field_found |= found
+        disabled_lines.extend(values)
+
+    def is_target_component(line: str) -> bool:
+        if _SATELLITE_SERVICE_FQN.search(line):
+            return True
+        for match in _COMPONENT.finditer(line):
+            package, class_name = match.group("component").split("/", 1)
+            if package != "com.android.settings":
+                continue
+            if class_name.startswith(package + "."):
+                normalized_class = class_name
+            elif class_name.startswith("."):
+                normalized_class = package + class_name
+            else:
+                normalized_class = package + "." + class_name
+            if normalized_class == SATELLITE_SERVICE_FQN:
+                return True
+        return False
+
+    enabled_listed = any(is_target_component(line) for line in enabled_lines)
+    disabled_listed = any(is_target_component(line) for line in disabled_lines)
+    if enabled_listed and disabled_listed:
+        component_state = "conflict"
+    elif disabled_listed:
+        component_state = "disabled"
+    elif enabled_listed:
+        component_state = "enabled"
+    elif enabled_field_found or disabled_field_found:
+        component_state = "not_listed"
+    else:
+        component_state = "unknown"
+
+    def listed_components(values: list[str]) -> set[str]:
+        result: set[str] = set()
+        for value in values:
+            result.update(match.group(0) for match in _COMPONENT.finditer(value))
+            result.update(match.group(0) for match in _SATELLITE_SERVICE_FQN.finditer(value))
+        return result
+
+    enabled_tokens = listed_components(enabled_lines)
+    disabled_tokens = listed_components(disabled_lines)
     return {
-        "disabledComponentsFieldFound": field_found,
-        "disabledComponentCount": len(component_tokens) if component_tokens else sum(1 for line in disabled_lines if line),
-        "satelliteEligibilityJobServiceListedDisabled": listed,
-        "enabledState": "disabled" if listed else ("not_listed" if field_found else "unknown"),
+        "userId": 0,
+        "user0SectionFound": bool(user_zero_blocks),
+        "disabledComponentsFieldFound": disabled_field_found,
+        "enabledComponentsFieldFound": enabled_field_found,
+        "disabledComponentCount": len(disabled_tokens) if disabled_tokens else sum(1 for line in disabled_lines if line),
+        "enabledComponentCount": len(enabled_tokens) if enabled_tokens else sum(1 for line in enabled_lines if line),
+        "satelliteEligibilityJobServiceListedDisabled": disabled_listed,
+        "satelliteEligibilityJobServiceListedEnabled": enabled_listed,
+        "explicitComponentState": component_state,
+        "enabledState": component_state,
+    }
+
+
+_SATELLITE_NONEXISTENT_EXCEPTION = re.compile(
+    r"\bIllegalArgumentException\b.*\bnon-existent component\b", re.I
+)
+_SATELLITE_EXCEPTION_SIGNATURE = (
+    "IllegalArgumentException: non-existent component: SatelliteEligibilityJobService"
+)
+_LOGCAT_PID = re.compile(
+    r"(?:\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?|"
+    r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?)\s+"
+    r"(?P<pid>\d+)\s+\d+\s+[VDIWEF]\b"
+)
+
+
+def _parse_satellite_nonexistent_component_events(text: str) -> list[dict[str, Any]]:
+    """Parse exact SatelliteEligibilityJobService schedule failures from one buffer."""
+    lines = text.splitlines()
+    events: list[dict[str, Any]] = []
+    for index, line in enumerate(lines):
+        if (
+            not _SATELLITE_NONEXISTENT_EXCEPTION.search(line)
+            or not _SATELLITE_SERVICE_FQN.search(line)
+        ):
+            continue
+        timestamp = parse_timestamp(line)
+        pid_match = _LOGCAT_PID.search(line)
+        stamp = timestamp["raw"] if timestamp else None
+        # PID is used only to distinguish simultaneous crashes while deduplicating buffers.
+        # It is deliberately removed from every user-visible summary.
+        identity = (stamp, _SATELLITE_EXCEPTION_SIGNATURE, pid_match.group("pid") if pid_match else None)
+        frames: list[str] = []
+        for stack_line in lines[index + 1 :]:
+            if _SATELLITE_NONEXISTENT_EXCEPTION.search(stack_line) or "FATAL EXCEPTION" in stack_line:
+                break
+            if not re.search(r"\bat\s+", stack_line):
+                if frames:
+                    break
+                continue
+            frame = re.search(r"\bat\s+([A-Za-z0-9_.$]+)\(([^)]*)\)", stack_line)
+            if not frame:
+                continue
+            method = frame.group(1)
+            if (
+                method == "android.app.JobSchedulerImpl.schedule"
+                or "SatelliteEligibilityJobService" in method
+                or "SatelliteTileStateReceiver" in method
+            ):
+                rendered = f"{method}({frame.group(2)})"
+                if rendered not in frames:
+                    frames.append(rendered)
+        events.append(
+            {
+                "_identity": identity,
+                "timestamp": stamp,
+                "timezone": timestamp["timezone"] if timestamp else "unknown",
+                "stackFrames": frames,
+            }
+        )
+    return events
+
+
+def summarize_satellite_nonexistent_component_exceptions(
+    texts: Mapping[str, str],
+) -> dict[str, Any]:
+    """Deduplicate exact service failures repeated across logcat buffers."""
+    by_source: dict[str, dict[str, Any]] = {}
+    unique: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for name in sorted(name for name in texts if name.startswith("logcat_")):
+        parsed = _parse_satellite_nonexistent_component_events(texts[name])
+        source_events: dict[tuple[Any, ...], dict[str, Any]] = {}
+        for event in parsed:
+            identity = event["_identity"]
+            # Without a source timestamp, the record cannot safely be joined to another buffer.
+            if identity[0] is None:
+                identity = (*identity, name, len(source_events))
+            source_events.setdefault(identity, event)
+            if identity not in unique:
+                unique[identity] = {
+                    "timestamp": event["timestamp"],
+                    "timezone": event["timezone"],
+                    "sources": [],
+                    "stackFrames": list(event["stackFrames"]),
+                }
+            else:
+                for frame in event["stackFrames"]:
+                    if frame not in unique[identity]["stackFrames"]:
+                        unique[identity]["stackFrames"].append(frame)
+            if name not in unique[identity]["sources"]:
+                unique[identity]["sources"].append(name)
+        by_source[name] = {
+            "matchingExceptionCount": len(source_events),
+            "timestamps": sorted(
+                event["timestamp"] for event in source_events.values() if event["timestamp"] is not None
+            ),
+            "undatedEventCount": sum(1 for event in source_events.values() if event["timestamp"] is None),
+        }
+    ordered = sorted(
+        unique.values(),
+        key=lambda event: (event["timestamp"] is None, event["timestamp"] or "", event["sources"]),
+    )
+    return {
+        "signature": _SATELLITE_EXCEPTION_SIGNATURE,
+        "deduplicatedIncidentCount": len(ordered),
+        "bySource": by_source,
+        "events": ordered,
+        "deduplicationRule": (
+            "Dedupe timestamped entries by source timestamp, exact exception signature, and process identity; "
+            "process identifiers are not included in the summary. Undated entries stay separate by buffer."
+        ),
     }
 
 
@@ -444,6 +627,7 @@ def summarize_capture_texts(
         for name, text in texts.items()
         if name.startswith("package_")
     }
+    satellite_exceptions = summarize_satellite_nonexistent_component_exceptions(texts)
     file_names = sorted(set(texts) | set(command_results))
     file_coverage = {}
     for name in file_names:
@@ -469,6 +653,7 @@ def summarize_capture_texts(
         "status": _safe_json_summary("status_json", texts.get("status_json", "")),
         "writeEvents": parse_write_events(texts["write_events"]) if "write_events" in texts else {"present": False},
         "packageDisabledComponents": package_states,
+        "satelliteNonexistentComponentExceptions": satellite_exceptions,
         "satelliteJobEvents": {
             "counts": {"+job": total_counts["+job"], "-job": total_counts["-job"]},
             "byMonthDayHour": {
@@ -603,6 +788,7 @@ def collect(out_dir: pathlib.Path, battery_history: bool = False) -> dict[str, A
             ("thermalservice", ["shell", "dumpsys", "thermalservice"]),
             ("jobscheduler", ["shell", "dumpsys", "jobscheduler", "-a"]),
             ("telephony_registry", ["shell", "dumpsys", "telephony.registry"]),
+            ("logcat_crash", ["logcat", "-d", "-b", "crash", "-t", "40000", "-v", "threadtime"]),
             ("logcat_radio", ["logcat", "-d", "-b", "radio", "-t", "40000", "-v", "threadtime"]),
             ("logcat_main", ["logcat", "-d", "-b", "main", "-t", "40000", "-v", "threadtime"]),
             ("logcat_system", ["logcat", "-d", "-b", "system", "-t", "40000", "-v", "threadtime"]),
@@ -640,7 +826,9 @@ def collect(out_dir: pathlib.Path, battery_history: bool = False) -> dict[str, A
             package_names.update(parse_jobscheduler_events(result)["servicePackages"])
         for package in sorted(name for name in package_names if re.fullmatch(r"[A-Za-z0-9_.]+", name)):
             name = "package_" + package
-            result, text = _store_command_result(out_dir, name, ["shell", "dumpsys", "package", package], serial)
+            result, text = _store_command_result(
+                out_dir, name, _root_shell_argv(f"dumpsys package {package}"), serial
+            )
             command_results[name] = result
             texts[name] = text
 
@@ -678,6 +866,7 @@ def _print_report(out_dir: pathlib.Path, summary: Mapping[str, Any]) -> None:
     safe_summary = {
         "adbPreflight": summary.get("audit", {}).get("adbPreflight"),
         "satelliteJobEvents": summary.get("satelliteJobEvents"),
+        "satelliteNonexistentComponentExceptions": summary.get("satelliteNonexistentComponentExceptions"),
         "highRadioLogEventCount": summary.get("highRadioLogEventCount"),
         "batteryHistoryCellularHighTxPower": summary.get("batteryHistoryCellularHighTxPower"),
         "telephonyRegistryPhoneId0": summary.get("telephonyRegistryPhoneId0"),

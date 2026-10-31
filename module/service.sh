@@ -41,18 +41,40 @@ while [ "$(getprop sys.boot_completed)" != 1 ]; do
     sleep 2; waited=$((waited+2))
 done
 delay=10
+unready_retries=0
 while [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ]; do
     if [ "$(service check carrier_config 2>/dev/null)" = 'Service carrier_config: found' ]; then
         # The helper validates the exact target SIM, readiness, idle state and all managed values.
         # No-op readback avoids repeated overrides and config-change loops.
         if timeout 45 sh "$MODDIR/control.sh" maintain > "$MODDIR/status.json.new" 2> "$MODDIR/service.error"; then
-            if mv "$MODDIR/status.json.new" "$MODDIR/status.json"; then
-                health checked framework_readback_completed
-                delay=120
-            else
-                health failed status_record_write_failed
-                delay=120
-            fi
+            target_count=$(sed -n 's/.*"targetCount"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\)[[:space:]]*[,}].*/\1/p' "$MODDIR/status.json.new")
+            case "$target_count" in
+                ''|*[!0-9]*)
+                    rm -f "$MODDIR/status.json.new"
+                    health failed framework_check_failed
+                    delay=$((delay*2)); [ "$delay" -gt 120 ] && delay=120
+                    ;;
+                *)
+                    if mv "$MODDIR/status.json.new" "$MODDIR/status.json"; then
+                        if [ "$target_count" -eq 0 ]; then
+                            health checked no_ready_target_subscription
+                            if [ "$unready_retries" -lt 12 ]; then
+                                unready_retries=$((unready_retries+1))
+                                delay=10
+                            else
+                                delay=120
+                            fi
+                        else
+                            health checked framework_readback_completed
+                            unready_retries=0
+                            delay=120
+                        fi
+                    else
+                        health failed status_record_write_failed
+                        delay=120
+                    fi
+                    ;;
+            esac
         else
             rm -f "$MODDIR/status.json.new"
             health failed framework_check_failed
