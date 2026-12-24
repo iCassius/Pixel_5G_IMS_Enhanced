@@ -29,10 +29,26 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 0' HUP INT TERM
 health waiting boot_in_progress
-# Verify before sourcing the platform gate.
-expected=$(awk '/"compatibility.sh"/ {block=1;next} block && /"sha256"/ {gsub(/.*"sha256"[[:space:]]*:[[:space:]]*"/, "");gsub(/".*/, "");print;exit}' "$MODDIR/manifest.json")
+# Verify compatibility.sh before sourcing the platform gate (avoid circular trust).
+expected=$(awk -v key="compatibility.sh" '
+    {
+        if (in_block) {
+            if ($0 ~ /^[[:space:]]*\}[[:space:]]*,?[[:space:]]*$/) exit 1
+            if ($0 ~ /^[[:space:]]*"sha256"[[:space:]]*:[[:space:]]*"[0-9a-f]+"[[:space:]]*,?[[:space:]]*$/) {
+                val = $0; sub(/^[[:space:]]*"sha256"[[:space:]]*:[[:space:]]*"/, "", val); sub(/"[[:space:]]*,?[[:space:]]*$/, "", val)
+                if (length(val) != 64) exit 1
+                print val; found = 1; exit 0
+            }
+        } else if ($0 ~ /^[[:space:]]*"/) {
+            line = $0; sub(/^[[:space:]]*"/, "", line); q = index(line, "\"")
+            if (q > 0 && substr(line, 1, q - 1) == key && substr(line, q + 1) ~ /^[[:space:]]*:[[:space:]]*\{[[:space:]]*$/) in_block = 1
+        }
+    }
+    END { if (!found) exit 1 }
+' "$MODDIR/manifest.json" 2>/dev/null)
 actual=$(sha256sum "$MODDIR/compatibility.sh" 2>/dev/null | awk '{print $1}')
-if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then reason=module_integrity_failed; exit 1; fi
+case "$expected" in ''|*[!0-9a-f]*) expected="";; esac
+if [ "${#expected}" -ne 64 ] || [ "$expected" != "$actual" ]; then reason=module_integrity_failed; exit 1; fi
 . "$MODDIR/compatibility.sh"
 pixel_framework_eligible || { reason=unsupported_platform; exit 0; }
 waited=0
@@ -42,6 +58,7 @@ while [ "$(getprop sys.boot_completed)" != 1 ]; do
 done
 delay=10
 unready_retries=0
+stable_streak=0
 while [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ]; do
     if [ "$(service check carrier_config 2>/dev/null)" = 'Service carrier_config: found' ]; then
         # The helper validates the exact target SIM, readiness, idle state and all managed values.
@@ -52,12 +69,15 @@ while [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ]; do
                 ''|*[!0-9]*)
                     rm -f "$MODDIR/status.json.new"
                     health failed framework_check_failed
+                    [ "$stable_streak" -gt 0 ] && delay=10
+                    stable_streak=0
                     delay=$((delay*2)); [ "$delay" -gt 120 ] && delay=120
                     ;;
                 *)
                     if mv "$MODDIR/status.json.new" "$MODDIR/status.json"; then
                         if [ "$target_count" -eq 0 ]; then
                             health checked no_ready_target_subscription
+                            stable_streak=0
                             if [ "$unready_retries" -lt 12 ]; then
                                 unready_retries=$((unready_retries+1))
                                 delay=10
@@ -67,21 +87,32 @@ while [ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ]; do
                         else
                             health checked framework_readback_completed
                             unready_retries=0
-                            delay=120
+                            stable_streak=$((stable_streak+1))
+                            # 稳态只读复核阶梯退避：120s -> 300s -> 900s -> 1800s，显著降低待机功耗。
+                            case "$stable_streak" in
+                                1) delay=120;;
+                                2) delay=300;;
+                                3) delay=900;;
+                                *) delay=1800;;
+                            esac
                         fi
                     else
                         health failed status_record_write_failed
-                        delay=120
+                        stable_streak=0
+                        delay=20
                     fi
                     ;;
             esac
         else
             rm -f "$MODDIR/status.json.new"
             health failed framework_check_failed
+            [ "$stable_streak" -gt 0 ] && delay=10
+            stable_streak=0
             delay=$((delay*2)); [ "$delay" -gt 120 ] && delay=120
         fi
     else
         health waiting carrier_service_unavailable
+        stable_streak=0
         delay=10
     fi
     sleep "$delay"

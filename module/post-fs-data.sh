@@ -81,7 +81,9 @@ if [ -f "$TRANSACTION" ] && [ -n "$BOOT_ID" ] && [ "$(head -n 1 "$TRANSACTION" 2
     log_msg '[ABORT] An unfinished mount transaction belongs to this boot; reboot required.'
     exit 1
 fi
-echo "[$(date '+%Y-%m-%d %H:%M:%S')] === EnablePixel5G v2.6 post-fs-data started ===" > "$LOGFILE"
+MODULE_VERSION=$(awk -F= '$1=="version"{sub(/^[^=]*=/,""); print; exit}' "$MODDIR/module.prop" 2>/dev/null)
+case "$MODULE_VERSION" in ''|*[!A-Za-z0-9._-]*) MODULE_VERSION=unknown;; esac
+echo "[$(date '+%Y-%m-%d %H:%M:%S')] === EnablePixel5G ${MODULE_VERSION} post-fs-data started ===" > "$LOGFILE"
 log_msg "[CONTEXT] namespace=$(readlink /proc/self/ns/mnt) ASH_STANDALONE=${ASH_STANDALONE:-unset} KSU_VER=${KSU_VER:-unset}"
 write_boot_status || exit 1
 
@@ -89,9 +91,33 @@ write_boot_status || exit 1
 # 1. Pixel 9/10 系列与开机阶段检查
 # ------------------------------------------------------------------------------
 # Check module integrity, device family and boot phase before preparing mounts.
-# Reject corrupted guards/tables before sourcing or evaluating them.
-for node in compatibility.sh full-files.tsv policy.json; do
-    expected=$(awk -v key="\"$node\"" 'index($0,key) {block=1;next} block && /"sha256"/ {gsub(/.*"sha256"[[:space:]]*:[[:space:]]*"/, "");gsub(/".*/, "");print;exit}' "$MANIFEST_FILE" 2>/dev/null)
+# Reject corrupted compatibility.sh BEFORE sourcing it (avoid circular trust).
+_compat_expected=$(awk -v key="compatibility.sh" '
+    {
+        if (in_block) {
+            if ($0 ~ /^[[:space:]]*\}[[:space:]]*,?[[:space:]]*$/) exit 1
+            if ($0 ~ /^[[:space:]]*"sha256"[[:space:]]*:[[:space:]]*"[0-9a-f]+"[[:space:]]*,?[[:space:]]*$/) {
+                val = $0; sub(/^[[:space:]]*"sha256"[[:space:]]*:[[:space:]]*"/, "", val); sub(/"[[:space:]]*,?[[:space:]]*$/, "", val)
+                if (length(val) != 64) exit 1
+                print val; found = 1; exit 0
+            }
+        } else if ($0 ~ /^[[:space:]]*"/) {
+            line = $0; sub(/^[[:space:]]*"/, "", line); q = index(line, "\"")
+            if (q > 0 && substr(line, 1, q - 1) == key && substr(line, q + 1) ~ /^[[:space:]]*:[[:space:]]*\{[[:space:]]*$/) in_block = 1
+        }
+    }
+    END { if (!found) exit 1 }
+' "$MANIFEST_FILE" 2>/dev/null)
+_compat_actual=$(sha256sum "$MODDIR/compatibility.sh" 2>/dev/null | awk '{print $1}')
+case "$_compat_expected" in ''|*[!0-9a-f]*) _compat_expected="";; esac
+if [ "${#_compat_expected}" -ne 64 ] || [ "$_compat_expected" != "$_compat_actual" ]; then
+    BOOT_REASON=integrity_failed
+    log_msg "[ABORT] Integrity failure: compatibility.sh; zero mounts."
+    exit 1
+fi
+. "$MODDIR/compatibility.sh"
+for node in full-files.tsv policy.json; do
+    expected=$(pixel_manifest_sha256 "$node" "$MANIFEST_FILE")
     actual=$(sha256sum "$MODDIR/$node" 2>/dev/null | awk '{print $1}')
     if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
         BOOT_REASON=integrity_failed
@@ -99,7 +125,15 @@ for node in compatibility.sh full-files.tsv policy.json; do
         exit 1
     fi
 done
-. "$MODDIR/compatibility.sh"
+if [ -s "$MODDIR/full-files.tsv" ]; then
+    expected=$(pixel_manifest_sha256 "early-modem.sh" "$MANIFEST_FILE")
+    actual=$(sha256sum "$MODDIR/early-modem.sh" 2>/dev/null | awk '{print $1}')
+    if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+        BOOT_REASON=integrity_failed
+        log_msg "[ABORT] Integrity failure: early-modem.sh; zero mounts."
+        exit 1
+    fi
+fi
 if ! pixel_framework_eligible; then
     BOOT_RESULT=skipped; BOOT_REASON=unsupported_platform
     log_msg "[SKIP] Unsupported platform; no mounts or policy writes."
@@ -114,7 +148,7 @@ else
     PIXEL_COMPAT_REASON=file_table_unavailable
 fi
 MOUNT_IDENTITY_REASON=$PIXEL_COMPAT_REASON
-log_msg "[MOUNT SELECTION] reason=$MOUNT_IDENTITY_REASON evidence=$PIXEL_MODEM_EVIDENCE"
+log_msg "[MOUNT SELECTION] reason=$MOUNT_IDENTITY_REASON evidence=$PIXEL_MODEM_EVIDENCE probe_elapsed=${PIXEL_EARLY_PROBE_ELAPSED:-n/a}"
 if [ "$MOUNT_IDENTITY_READY" -eq 1 ] && pixel_files_compatible vendor; then VENDOR_READY=1; fi
 VENDOR_REASON=$PIXEL_COMPAT_REASON
 log_msg "[VENDOR CHECK] reason=$VENDOR_REASON baseband='$(getprop gsm.version.baseband)' target='${PIXEL_COMPAT_TARGET:-}' sha256='${PIXEL_COMPAT_HASH:-}'"
@@ -178,16 +212,7 @@ get_sha256() {
 }
 
 get_manifest_expected_sha256() {
-    _rel="$1"
-    awk -v key="\"$_rel\"" '
-        $0 ~ key { in_block=1; next }
-        in_block && $0 ~ /"sha256"/ {
-            gsub(/.*"sha256"[[:space:]]*:[[:space:]]*"/, "", $0)
-            gsub(/".*/, "", $0)
-            print $0
-            exit
-        }
-    ' "$MANIFEST_FILE" 2>/dev/null
+    pixel_manifest_sha256 "$1" "$MANIFEST_FILE"
 }
 
 verify_content_match() {
@@ -382,7 +407,7 @@ fi
 if [ -z "$MOUNTED_LIST" ]; then
     rm -rf "$MIRROR_DIR"
 fi
-log_msg "=== EnablePixel5G v2.6 post-fs-data completed and verified with /dev mirror ==="
+log_msg "=== EnablePixel5G ${MODULE_VERSION} post-fs-data completed and verified with /dev mirror ==="
 BOOT_RESULT=verified_in_script_namespace; BOOT_REASON=completed
 # Commit the boot record before removing the intent; interrupted commits stay detectable.
 write_boot_status || { BOOT_RESULT=interrupted; BOOT_REASON=transaction_record_write_failed; exit 1; }

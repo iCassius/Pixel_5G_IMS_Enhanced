@@ -1,7 +1,7 @@
 id=EnablePixel5G
 name=Pixel_5G_IMS_Enhanced
-version=v2.6.7-dev2
-versionCode=41
+version=v2.6.7
+versionCode=43
 author=iCassius (original module: Sun_Dream)
-description=仅更新六项 IMS/VoNR/NR 框架参数；不附带厂商运营商文件；维护 iCassius。
+description=仅更新六项 IMS/VoNR/NR 框架参数；mustang 专项载荷仅用于已核验固件；维护 iCassius。
 updateJson=https://raw.githubusercontent.com/iCassius/Pixel_5G_IMS_Enhanced/updates/update-framework.json

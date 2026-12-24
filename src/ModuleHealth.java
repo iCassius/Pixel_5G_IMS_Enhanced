@@ -47,12 +47,12 @@ public final class ModuleHealth {
     private static String fileIdentity(Path p)throws Exception {
         StructStat s=Os.stat(p.toString());return s.st_dev+":"+s.st_ino+":"+s.st_size+":"+s.st_mtime+":"+s.st_ctime;
     }
-    private static JSONArray openTargets(Path proc,JSONArray files) {
+    private static JSONArray openTargets(Path proc,JSONArray files,int expectedFiles) {
         JSONArray opened=new JSONArray();
         try(DirectoryStream<Path> stream=Files.newDirectoryStream(proc.resolve("fd"))) {
             for(Path fd:stream)try {
                 String target=Files.readSymbolicLink(fd).toString();int index=Arrays.asList(TARGETS).indexOf(target);
-                if(index<0 || !files.getJSONObject(index).optBoolean("verified"))continue;
+                if(index<0 || index>=expectedFiles || !files.getJSONObject(index).optBoolean("verified"))continue;
                 String expected=fileIdentity(proc.resolve("root"+target));
                 if(!expected.equals(fileIdentity(fd)))continue;
                 if(!target.equals(Files.readSymbolicLink(fd).toString()) || !expected.equals(fileIdentity(fd)))continue;
@@ -62,10 +62,10 @@ public final class ModuleHealth {
         }catch(Exception unavailable){}
         return opened;
     }
-    private static JSONObject view(Path proc,JSONObject manifest,JSONObject cache,JSONObject nextCache,JSONObject bootFiles,boolean bootValid)throws Exception {
+    private static JSONObject view(Path proc,JSONObject manifest,JSONObject cache,JSONObject nextCache,JSONObject bootFiles,boolean bootValid,int expectedFiles)throws Exception {
         JSONObject report=new JSONObject();String before=identity(proc);String mounts=text(proc.resolve("mountinfo"));
         JSONArray files=new JSONArray();int passed=0,mounted=0;
-        for(int i=0;i<TARGETS.length;i++) {
+        for(int i=0;i<expectedFiles;i++) {
             JSONObject f=new JSONObject();f.put("target",TARGETS[i]);boolean verified=false;
             try {
                 int count=0;for(String line:mounts.split("\n")){String[] columns=line.split(" +");if(columns.length>5 && TARGETS[i].equals(columns[4]))count++;}
@@ -86,9 +86,9 @@ public final class ModuleHealth {
             } catch(Exception e){f.put("reason",e.getClass().getSimpleName());}
             f.put("verified",verified);if(verified)passed++;files.put(f);
         }
-        JSONArray opened=openTargets(proc,files);boolean stable=before.equals(identity(proc));report.put("pid",Integer.parseInt(proc.getFileName().toString()));
+        JSONArray opened=openTargets(proc,files,expectedFiles);boolean stable=before.equals(identity(proc));report.put("pid",Integer.parseInt(proc.getFileName().toString()));
         report.put("processIdentity",before);report.put("stable",stable);report.put("files",files);
-        report.put("mountedFiles",stable?mounted:0);report.put("verifiedFiles",stable?passed:0);report.put("verified",stable && passed==4);
+        report.put("expectedFiles",expectedFiles);report.put("mountedFiles",stable?mounted:0);report.put("verifiedFiles",stable?passed:0);report.put("verified",stable && passed==expectedFiles);
         report.put("openedTargets",stable?opened:new JSONArray());return report;
     }
     private static String label(String reason) {
@@ -105,6 +105,8 @@ public final class ModuleHealth {
             case "mounts_incomplete":return "配置文件未全部通过";
             case "consumer_views_incomplete":return "相关进程尚未全部通过";
             case "module_integrity_failed":return "模块文件校验失败";
+            case "payload_layout_invalid":return "载荷清单模式异常";
+            case "vendor_profile_unverified":return "早期基带分区画像未通过核验";
             case "framework_check_failed":return "框架检查失败，稍后重试";
             case "carrier_service_unavailable":return "等待系统配置服务";
             case "boot_in_progress":return "等待系统启动完成";
@@ -118,15 +120,15 @@ public final class ModuleHealth {
             default:return "检查服务已停止";
         }
     }
-    private static String card(String state,int mounts,int targets,int matched,String reason,long wall,boolean frameworkOnly) {
+    private static String card(String state,int mounts,int expectedFiles,int targets,int matched,String reason,long wall,boolean frameworkOnly) {
         SimpleDateFormat format=new SimpleDateFormat("HH:mm",Locale.ROOT);format.setTimeZone(TimeZone.getTimeZone("Asia/Shanghai"));
         String time=format.format(new Date(wall));
         if("healthy".equals(state))return frameworkOnly?"✅ 框架六项配置 · "+matched+"/"+targets+" 卡通过 · "+time:
-            "✅ 文件 4/4 · 框架 "+matched+"/"+targets+" 卡通过 · "+time;
+            "✅ 文件 "+expectedFiles+"/"+expectedFiles+" · 框架 "+matched+"/"+targets+" 卡通过 · "+time;
         if("error".equals(state))return "❌ "+label(reason)+" · "+time;
         if("waiting".equals(state))return "⏳ "+label(reason)+" · "+time;
         if(frameworkOnly)return "⚠️ 框架六项配置 "+matched+"/"+targets+" 卡通过 · "+label(reason)+" · "+time;
-        return "⚠️ 文件 "+(mounts<0?"未检查":mounts+"/4")+" · 框架 "+matched+"/"+targets+" 卡通过 · "+label(reason)+" · "+time;
+        return "⚠️ 文件 "+(mounts<0?"未检查":mounts+"/"+expectedFiles)+" · 框架 "+matched+"/"+targets+" 卡通过 · "+label(reason)+" · "+time;
     }
     private static Map<String,String> outputs(JSONObject manifest) {
         Map<String,String> result=new LinkedHashMap<>();JSONObject values=manifest.optJSONObject("outputs");
@@ -151,19 +153,28 @@ public final class ModuleHealth {
             boolean fresh=HealthRules.fresh(previous.optString("bootId"),boot,previous.optString("manifestSha256"),manifestHash,
                 previous.optLong("checkedAtElapsedSeconds",-1),now);
             boolean frameworkOnly=previous.optBoolean("frameworkOnlyPackage");
+            int priorExpectedFiles=previous.optInt("expectedFiles",
+                "vendor-only-mustang".equals(previous.optString("payloadMode"))?2:(frameworkOnly?0:4));
             String expiredReason="observation_expired";
             String owner=previous.optString("supervisorPid"),start=previous.optString("supervisorStart");
             if(!owner.isEmpty())try{if(start.isEmpty() || !start.equals(startTime(owner))){fresh=false;expiredReason="supervisor_stopped";}}
                 catch(Exception dead){fresh=false;expiredReason="supervisor_stopped";}
             previous.put("fresh",fresh);if(!fresh){previous.put("state","waiting");
-                previous.put("reason",expiredReason);previous.put("description",card("waiting",-1,0,0,expiredReason,System.currentTimeMillis(),frameworkOnly));}
+                previous.put("reason",expiredReason);previous.put("description",card("waiting",-1,priorExpectedFiles,0,0,expiredReason,System.currentTimeMillis(),frameworkOnly));}
             System.out.println("summary".equals(phase)?previous.optString("description","尚无检查结果"):previous.toString());return;
         }
         JSONObject result=new JSONObject(),manifest=json(mod.resolve("manifest.json")),bootRecord=json(mod.resolve("boot-mount.json"));
         boolean bootValid=boot.equals(bootRecord.optString("bootId")) && manifestHash.equals(bootRecord.optString("manifestSha256")) && bootRecord.optInt("schema")==1;
-        boolean bootPassed=bootValid && "verified_in_script_namespace".equals(bootRecord.optString("result"));
         Map<String,String> currentOutputs=outputs(manifest);
-        boolean frameworkOnly=HealthRules.frameworkOnlyPackage(manifest.optString("payload"),currentOutputs.keySet());
+        int payloadLayout=HealthRules.payloadLayout(manifest.optString("mode",""),manifest.optString("payload",""),currentOutputs.keySet());
+        boolean payloadLayoutValid=payloadLayout!=HealthRules.LAYOUT_INVALID;
+        boolean frameworkOnly=payloadLayout==HealthRules.LAYOUT_FRAMEWORK_ONLY;
+        boolean vendorOnly=payloadLayout==HealthRules.LAYOUT_VENDOR_ONLY_MUSTANG;
+        int expectedFiles=HealthRules.expectedFiles(payloadLayout);
+        boolean bootMountResultVerified=bootValid && "verified_in_script_namespace".equals(bootRecord.optString("result"));
+        boolean vendorProfileVerified=vendorOnly && HealthRules.vendorOnlyBootRecord(bootValid,
+            bootRecord.optString("result"),bootRecord.optString("modemEvidence"));
+        boolean bootPassed=bootMountResultVerified && (!vendorOnly || vendorProfileVerified);
         boolean frameworkOnlyBootExpected=HealthRules.frameworkOnlyBootRecord(bootValid,
             bootRecord.optString("result"),bootRecord.optString("reason"));
         List<String> integrityList=ModuleIntegrity.errors(mod,currentOutputs);
@@ -176,8 +187,10 @@ public final class ModuleHealth {
                     stagedHash.equals(sha(staged.resolve("manifest.json")));
             }catch(Exception unavailable){pending=false;}
         }
-        boolean integrity=integrityList.isEmpty() || pending;
-        JSONArray integrityErrors=new JSONArray(pending?Collections.emptyList():integrityList);
+        boolean integrity=(integrityList.isEmpty() || pending) && payloadLayoutValid;
+        List<String> reportedIntegrityErrors=new ArrayList<>(pending?Collections.<String>emptyList():integrityList);
+        if(!payloadLayoutValid)reportedIntegrityErrors.add("payload_layout_invalid");
+        JSONArray integrityErrors=new JSONArray(reportedIntegrityErrors);
         boolean platform=Compatibility.eligible(prop("ro.product.manufacturer"),prop("ro.product.brand"),prop("ro.product.model"),Integer.parseInt(prop("ro.build.version.sdk")));
         boolean probe="probe".equals(phase),checked="checked".equals(phase) || probe;
         if(probe)phase="checked";
@@ -211,7 +224,7 @@ public final class ModuleHealth {
                     // init also has a vendor subcontext worker; only PID 1 proves the global view.
                     if("init".equals(name) && !"1".equals(proc.getFileName().toString()))continue;
                     names.add(name);JSONObject report;
-                    try{report=view(proc,manifest,cache,nextCache,bootFiles,bootPassed);}catch(Exception e){report=new JSONObject();report.put("verified",false);report.put("reason","process_unavailable_or_changed");}
+                    try{report=view(proc,manifest,cache,nextCache,bootFiles,bootPassed,expectedFiles);}catch(Exception e){report=new JSONObject();report.put("verified",false);report.put("reason","process_unavailable_or_changed");}
                     report.put("name",name);processes.put(report);
                     if("init".equals(name)){verifiedCount=report.optInt("verifiedFiles");mountCount=report.optInt("mountedFiles");}
                     if(!report.optBoolean("verified"))consumersGood=false;
@@ -221,18 +234,19 @@ public final class ModuleHealth {
         JSONArray missing=new JSONArray();for(String name:CONSUMERS)if(mountChecked && !names.contains(name)){missing.put(name);consumersGood=false;}
         String state=frameworkOnly?
             HealthRules.frameworkOnlyState(phase,frameworkGood,targets,frameworkOnlyBootExpected,platform,integrity):
-            HealthRules.state(phase,frameworkGood,targets,bootPassed,platform,verifiedCount==4,consumersGood,integrity);
+            HealthRules.state(phase,frameworkGood,targets,bootPassed,platform,verifiedCount==expectedFiles,consumersGood,integrity);
         if(checked) {
-            if(!integrity)reason="module_integrity_failed";
+            if(!payloadLayoutValid)reason="payload_layout_invalid";
+            else if(!integrity)reason="module_integrity_failed";
             else if(!bootValid)reason="boot_record_missing_or_stale";
-            else if(frameworkOnly?!frameworkOnlyBootExpected:!bootPassed)reason=frameworkOnly?"framework_boot_record_invalid":"boot_mount_not_completed";
+            else if(frameworkOnly?!frameworkOnlyBootExpected:!bootPassed)reason=frameworkOnly?"framework_boot_record_invalid":(vendorOnly && !vendorProfileVerified?"vendor_profile_unverified":"boot_mount_not_completed");
             else if(!platform)reason="unsupported_platform";
             else if(targets==0)reason="no_ready_target_subscription";
             else if(protectedChanged)reason="protected_config_changed";
             else if(writeGuardFault)reason="framework_write_guard_blocked";
             else if(writeDeferred)reason="framework_write_deferred";
             else if(!frameworkGood)reason="framework_readback_incomplete";
-            else if(!frameworkOnly && verifiedCount!=4)reason="mounts_incomplete";
+            else if(!frameworkOnly && verifiedCount!=expectedFiles)reason="mounts_incomplete";
             else if(!consumersGood)reason="consumer_views_incomplete";
             else reason=frameworkOnly?"framework_only_verified":"mounts_and_framework_verified";
         }
@@ -247,9 +261,13 @@ public final class ModuleHealth {
         result.put("checkedAtElapsedSeconds",now);result.put("checkedAt",wall);result.put("validForSeconds",HealthRules.MAX_AGE_SECONDS);
         result.put("supervisorPid",System.getenv("PIXELIMS_SUPERVISOR_PID"));result.put("supervisorStart",System.getenv("PIXELIMS_SUPERVISOR_START"));
         result.put("state",state);result.put("phase",phase);result.put("reason",reason);result.put("bootRecordValid",bootValid);
-        result.put("payloadMode",frameworkOnly?"framework-only":"full-files");result.put("frameworkOnlyPackage",frameworkOnly);
-        result.put("bootMountRequired",!frameworkOnly);result.put("bootRecordExpected",frameworkOnly?frameworkOnlyBootExpected:bootPassed);
-        result.put("bootMountSucceeded",bootPassed);
+        String payloadMode=frameworkOnly?"framework-only":(vendorOnly?"vendor-only-mustang":(payloadLayout==HealthRules.LAYOUT_LEGACY_FOUR_FILE?"full-files":"invalid"));
+        result.put("payloadMode",payloadMode);result.put("payloadLayoutValid",payloadLayoutValid);result.put("frameworkOnlyPackage",frameworkOnly);
+        result.put("vendorOnlyPackage",vendorOnly);result.put("expectedFiles",vendorOnly || payloadLayout==HealthRules.LAYOUT_LEGACY_FOUR_FILE?expectedFiles:JSONObject.NULL);
+        result.put("vendorPayloadEligibilityVerified",vendorOnly?vendorProfileVerified:JSONObject.NULL);
+        result.put("vendorPayloadEligibilityEvidence",vendorOnly?(vendorProfileVerified?"early_active_modem_partition_profile":"unverified"):"not_applicable");
+        result.put("bootMountRequired",payloadLayoutValid?!frameworkOnly:JSONObject.NULL);result.put("bootRecordExpected",frameworkOnly?frameworkOnlyBootExpected:(payloadLayoutValid?bootPassed:JSONObject.NULL));
+        result.put("bootMountSucceeded",bootMountResultVerified);
         result.put("integrityErrors",integrityErrors);result.put("integrityDifferences",new JSONArray(integrityList));result.put("platformEligible",platform);result.put("compatibilityMode","pixel9_10_experimental");result.put("firmwareValidation","not_performed");result.put("observedBaseband",prop("gsm.version.baseband"));result.put("mountCheckPerformed",mountChecked);result.put("mountedFiles",mountChecked?mountCount:JSONObject.NULL);result.put("verifiedFiles",mountChecked?verifiedCount:JSONObject.NULL);result.put("updatePending",pending);
         result.put("bootResult",bootRecord.optString("result","unknown"));result.put("bootReason",bootRecord.optString("reason","record_unavailable"));
         result.put("bootGroups",bootRecord.optJSONObject("groups"));result.put("modemEvidence",bootRecord.optString("modemEvidence","unknown"));
@@ -260,7 +278,7 @@ public final class ModuleHealth {
         result.put("mountCheckState",frameworkOnly?"not_required":(mountChecked?"performed":"not_performed"));
         result.put("consumerViewsVerified",mountChecked?consumersGood:JSONObject.NULL);result.put("processes",processes);result.put("missingProcesses",missing);result.put("hashCache",nextCache);
         result.put("consumerLoad","parsing_and_application_unproven");result.put("businessValidation","not_tested");
-        String description=card(state,verifiedCount,targets,matched,reason,wall,frameworkOnly);result.put("description",description);
+        String description=card(state,verifiedCount,expectedFiles,targets,matched,reason,wall,frameworkOnly);result.put("description",description);
         String supportTier=platform?(prop("ro.product.model").startsWith("Pixel 9")?"experimental":"supported"):"unsupported";
         result.put("supportTier",supportTier);
         if("healthy".equals(state) && "experimental".equals(supportTier)){description+=" · Pixel 9 实验适配";result.put("description",description);}
