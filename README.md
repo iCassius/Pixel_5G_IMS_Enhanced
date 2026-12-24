@@ -6,10 +6,7 @@
 
 ## 下载包（v2.6.7）
 
-[v2.6.7 Release](https://github.com/iCassius/Pixel_5G_IMS_Enhanced/releases/tag/v2.6.7) 提供两个下载包：
-
-- **通用框架包**：`Pixel_5G_IMS_Enhanced-v2.6.7.zip`（仅含 6 项 AOSP CarrierConfig 参数）
-- **`mustang` 完整包**：`Pixel_5G_IMS_Enhanced-v2.6.7-mustang-vendor.zip`（额外包含经 `early-modem.sh` 校验的 `cfg.db` 与 `open_carrier_info.dat` 早期挂载，非对应基带会自动跳过挂载仅保留框架层）
+[v2.6.7 Release](https://github.com/iCassius/Pixel_5G_IMS_Enhanced/releases/tag/v2.6.7) 提供完整模块包 `Pixel_5G_IMS_Enhanced-v2.6.7-mustang-vendor.zip`（包含框架参数层与经 `early-modem.sh` 校验的早期挂载层，非对应基带会自动跳过挂载仅保留框架参数层）。
 
 ## 适用范围
 
@@ -19,7 +16,7 @@
 
 ## 作用原理
 
-### 框架层（两个包均包含）
+### 框架参数层
 
 开机后等待活动 SIM 就绪，仅对白名单国内运营商按存在性与类型校验后，维护以下 6 项 AOSP CarrierConfig 参数：
 
@@ -34,13 +31,13 @@
 
 写入采用非持久覆盖并读回确认，稳态后按 `120s → 300s → 900s → 1800s` 阶梯退避进行低功耗复核。
 
-### 早期挂载层（仅 `mustang` 完整包）
+### 早期挂载层
 
-在 `post-fs-data` 阶段先经 `early-modem.sh` 核验当前槽位基带与镜像摘要，再通过 `/dev` 镜像与 SELinux 上下文挂载已核验的 `vendor` 配置文件（`cfg.db`、`open_carrier_info.dat`）。非对应基带会自动跳过挂载，仅保留框架层。
+在 `post-fs-data` 阶段先经 `early-modem.sh` 核验当前槽位基带与镜像摘要，再通过 `/dev` 镜像与 SELinux 上下文挂载已核验的 `vendor` 配置文件（`cfg.db`、`open_carrier_info.dat`）。非对应基带会自动跳过挂载，仅保留框架参数层。
 
 ## 安装与使用
 
-通过 KernelSU 或 Magisk 刷入对应 zip 包（均附带 `.sha256` 校验文件），重启一次即可生效。
+通过 KernelSU 或 Magisk 刷入模块包 `Pixel_5G_IMS_Enhanced-v2.6.7-mustang-vendor.zip`，重启一次即可生效。
 
 ## 与 PixelVcrbt 的分工
 
