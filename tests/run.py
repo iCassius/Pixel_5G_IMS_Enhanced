@@ -5,7 +5,7 @@ sys.path.insert(0,str(ROOT))
 from runtime import bash_tool,java_tool
 sys.path.insert(0,str(ROOT/'tools'))
 from publish_update import validate as validate_update
-from verify_package import verify as verify_package,validate_policy
+from verify_package import verify as verify_package,validate_policy,VENDOR_PAYLOADS,VENDOR_ACCEPTED_HASHES
 from payload_test import run as test_payload
 BASH=bash_tool()
 results=[]
@@ -20,7 +20,7 @@ def execute(path,env,*args):
 def fixture(work):
     mod=work/'module';shutil.copytree(ROOT/'module',mod)
     # Synthetic bytes suffice for mount control-flow tests; no proprietary data required.
-    for relative in ('vendor_override/cfg.db','vendor_override/open_carrier_info.dat','product_override/others.pb','product_override/default.pb'):
+    for relative in VENDOR_PAYLOADS.values():
         payload=mod/relative;payload.parent.mkdir(exist_ok=True)
         payload.write_bytes(('synthetic candidate '+relative).encode())
     (mod/'override.dex').write_bytes(b'test-only fake dex')
@@ -74,10 +74,20 @@ echo '{"subscriptions":[],"targetCount":0}'
     script=(mod/'post-fs-data.sh').read_text(encoding='utf-8').replace('/proc/self/mountinfo',info.as_posix()).replace('/dev/enable_pixel_5g',(work/'mirror').as_posix())
     script=re.sub(r'^BOOT_ID=.*$', 'BOOT_ID=01234567-0123-4567-89ab-0123456789ab',script,flags=re.M)
     table=[]
-    for i,relative in enumerate(['vendor_override/cfg.db','vendor_override/open_carrier_info.dat','product_override/others.pb','product_override/default.pb'],1):
+    compatibility=(mod/'compatibility.sh').read_text(encoding='utf-8')
+    for i,(device_path,relative) in enumerate(VENDOR_PAYLOADS.items(),1):
         target=work/f'target{i}';target.write_bytes(b'original '+str(i).encode())
-        script=re.sub(r'^TGT_'+str(i)+r'="[^"]+"',f'TGT_{i}="{target.as_posix()}"',script,flags=re.M)
-        table.append(('vendor' if i<=2 else 'product')+' '+target.as_posix()+' '+sha(target)+','+sha(mod/relative)+'\n')
+        script=script.replace(device_path,target.as_posix())
+        compatibility=compatibility.replace(device_path,target.as_posix())
+        synthetic=(sha(target),sha(mod/relative))
+        for registered,replacement in zip(VENDOR_ACCEPTED_HASHES[device_path],synthetic):
+            assert registered in compatibility,'Missing registered digest for '+device_path
+            compatibility=compatibility.replace(registered,replacement)
+        table.append('vendor '+target.as_posix()+' '+','.join(synthetic)+'\n')
+    # Redirect legacy targets too so a regression can never touch host files.
+    script=script.replace('/product/etc/CarrierSettings/others.pb',(work/'target3').as_posix())
+    script=script.replace('/product/etc/CarrierSettings/default.pb',(work/'target4').as_posix())
+    write(mod/'compatibility.sh',compatibility)
     write(mod/'full-files.tsv',''.join(table));write(mod/'post-fs-data.sh',script)
     write(mod/'control.sh',(mod/'control.sh').read_text(encoding='utf-8').replace('/dev/enable_pixel_5g',(work/'runtime').as_posix()))
     manifest={'outputs':{p.relative_to(mod).as_posix():{'sha256':sha(p)} for p in mod.rglob('*') if p.is_file()}}
@@ -152,10 +162,10 @@ def main():
     for name,variables in scenarios.items():
         with tempfile.TemporaryDirectory(prefix='pixelims-shell-test-') as temp:
             work=pathlib.Path(temp);mod,env,actions,info=fixture(work);env.update(variables)
-            if name=='missing target':(work/'target3').unlink()
+            if name=='missing target':(work/'target2').unlink()
             if name=='conflicting mount':write(info,'1 0 0:0 / '+(work/'target1').as_posix()+' rw - tmpfs tmpfs rw\n')
             if name=='identical originals':
-                for i,rel in enumerate(['vendor_override/cfg.db','vendor_override/open_carrier_info.dat','product_override/others.pb','product_override/default.pb'],1):
+                for i,rel in enumerate(['vendor_override/cfg.db','vendor_override/open_carrier_info.dat'],1):
                     (work/f'target{i}').write_bytes((mod/rel).read_bytes())
             if name=='missing files':(mod/'full-files.tsv').unlink()
             if name=='corrupt mount gate':write(mod/'compatibility.sh','corrupt')
@@ -190,20 +200,35 @@ def main():
                 observation['manifestSha256']==sha(mod/'manifest.json'))
             check(name+' mount lock released',not (work/'mirror_mount.lock').exists())
             if name!='rollback failure':check(name+' no unfinished transaction',not (mod/'mount-transaction').exists())
-            if name in ('full','stale mount lock','reentry','API37','future API','dual modem','OTA','Pixel9','baseband mismatch','empty baseband','old report baseband','mixed modem','trailing empty modem','leading empty modem','multiline modem','changed ROM files','changed product files'):
-                check(name+' mounts',result.returncode==0 and actions.read_text().count('mount ')==4)
-                check(name+' per-file evidence',observation['result']=='verified_in_script_namespace' and
-                    set(observation['files'].values())=={'mounted_verified'})
+            if name in ('full','stale mount lock','reentry','API37','future API','dual modem','OTA','changed product files'):
+                check(name+' mounts',result.returncode==0 and actions.read_text().count('mount ')==2)
+                check(name+' vendor-only evidence',observation['result']=='verified_in_script_namespace' and
+                    observation['groups']['vendor']['eligible']==1 and
+                    observation['groups']['product']['eligible']==0 and
+                    observation['files']['vendor_override/cfg.db']=='mounted_verified' and
+                    observation['files']['vendor_override/open_carrier_info.dat']=='mounted_verified' and
+                    observation['files']['product_override/others.pb']=='not_attempted' and
+                    observation['files']['product_override/default.pb']=='not_attempted')
                 if name=='reentry':
                     second=execute(mod/'post-fs-data.sh',env)
-                    check('reentry avoids remount',second.returncode==0 and actions.read_text().count('mount ')==4)
-                    check('reentry recorded',set(json.loads((mod/'boot-mount.json').read_text())['files'].values())=={'already_mounted'})
+                    check('reentry avoids remount',second.returncode==0 and actions.read_text().count('mount ')==2)
+                    second_record=json.loads((mod/'boot-mount.json').read_text())
+                    check('reentry recorded',second_record['files']['vendor_override/cfg.db']=='already_mounted' and
+                        second_record['files']['vendor_override/open_carrier_info.dat']=='already_mounted' and
+                        second_record['files']['product_override/others.pb']=='not_attempted' and
+                        second_record['files']['product_override/default.pb']=='not_attempted')
             elif name=='missing target':
-                check(name+' vendor only',result.returncode==0 and actions.read_text().count('mount ')==2)
+                check(name+' safely skips incomplete vendor pair',result.returncode==0 and not actions.read_text() and
+                    observation['result']=='skipped' and observation['groups']['vendor']['eligible']==0 and
+                    observation['groups']['vendor']['reason']=='target_missing')
             elif name=='conflicting mount':
                 check(name+' refuses overwrite',result.returncode!=0 and 'mount '+(work/'target1').as_posix() not in actions.read_text())
             elif name=='identical originals':
-                check(name+' no mounts needed',result.returncode==0 and not actions.read_text() and set(observation['files'].values())=={'already_identical'})
+                check(name+' no mounts needed',result.returncode==0 and not actions.read_text() and
+                    observation['files']['vendor_override/cfg.db']=='already_identical' and
+                    observation['files']['vendor_override/open_carrier_info.dat']=='already_identical' and
+                    observation['files']['product_override/others.pb']=='not_attempted' and
+                    observation['files']['product_override/default.pb']=='not_attempted')
             elif name in ('corrupt payload','missing files','corrupt mount gate'):check(name,result.returncode!=0 and not actions.read_text())
             elif name=='partial mount failure':
                 check(name,result.returncode!=0 and not info.read_text() and (work/'target1').read_bytes()==b'original 1')
@@ -211,7 +236,11 @@ def main():
             elif name=='rollback failure':
                 check(name,result.returncode!=0 and bool(info.read_text()) and any((work/'mirror').glob('session.*')))
                 check('rollback failure recorded',observation['result']=='rollback_failed' and observation['files']['vendor_override/cfg.db']=='rollback_failed')
-            else:check(name+' zero mounts',result.returncode==0 and not actions.read_text())
+            else:
+                check(name+' zero mounts',result.returncode==0 and not actions.read_text() and observation['result']=='skipped')
+                expected={'Pixel9':'vendor_device_unverified','changed ROM files':'target_hash_unverified',
+                          'baseband mismatch':'modem_unverified','framework package':'file_table_unavailable'}.get(name)
+                if expected:check(name+' skip reason',observation['groups']['vendor']['reason']==expected)
     for name,variables in {
         'consumer already running':{'EARLY_CBD_STATE':'running'},
         'zygote already running':{'EARLY_ZYGOTE_STATE':'running'},
@@ -288,6 +317,6 @@ def main():
                 check(label+' action included','action.sh' in zipped.namelist() and props['updateJson']=='https://raw.githubusercontent.com/'+repository+'/updates/update-'+label+'.json')
                 check(label+' ZIP script mode',(zipped.getinfo('action.sh').external_attr>>16)&0o777==0o755)
     out=ROOT/'build';out.mkdir(exist_ok=True)
-    write(out/'validation.json',json.dumps({'evidence':'Pure Java and Windows Git Bash mock fixtures; not Android Binder/SELinux/device validation','results':results,'all_passed':True},indent=2))
+    write(out/'validation.json',json.dumps({'evidence':'Pure Java and isolated shell fixtures','platform':sys.platform,'results':results,'all_passed':True},indent=2))
     print('Checks:',len(results),'passed')
 if __name__=='__main__':main()

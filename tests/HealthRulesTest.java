@@ -56,6 +56,19 @@ public final class HealthRulesTest {
         check(!HealthRules.vendorOnlyBootRecord(false,"verified_in_script_namespace","verified_active_modem_partition"));
         check(!HealthRules.vendorOnlyBootRecord(true,"skipped","verified_active_modem_partition"));
         check(!HealthRules.vendorOnlyBootRecord(true,"verified_in_script_namespace","model_family_policy"));
+        int frameworkLayout=HealthRules.LAYOUT_FRAMEWORK_ONLY,vendorLayout=HealthRules.LAYOUT_VENDOR_ONLY_MUSTANG;
+        check(HealthRules.bootDiagnosticReason(frameworkLayout,true,true,false,"skipped","no_eligible_group","file_table_unavailable")==null);
+        check("unsupported_platform".equals(HealthRules.bootDiagnosticReason(vendorLayout,true,true,false,"skipped","unsupported_platform","")));
+        check("unsupported_platform".equals(HealthRules.bootDiagnosticReason(vendorLayout,true,false,false,"skipped","no_eligible_group","early_window_closed")));
+        check("boot_record_missing_or_stale".equals(HealthRules.bootDiagnosticReason(vendorLayout,false,false,false,"skipped","unsupported_platform","")));
+        check("framework_boot_record_invalid".equals(HealthRules.bootDiagnosticReason(frameworkLayout,true,true,false,"skipped","other","")));
+        for(String reason:new String[]{"vendor_device_unverified","early_window_closed","modem_unverified","target_hash_unverified"})
+            check(reason.equals(HealthRules.bootDiagnosticReason(vendorLayout,true,true,false,"skipped","no_eligible_group",reason)));
+        check("early_modem_content_unverified".equals(HealthRules.bootDiagnosticReason(vendorLayout,true,true,false,"skipped","no_eligible_group","early_content_unverified_modem_image")));
+        check("boot_mount_not_completed".equals(HealthRules.bootDiagnosticReason(vendorLayout,true,true,false,"aborted","precheck_incomplete","not_checked")));
+        check("boot_mount_not_completed".equals(HealthRules.bootDiagnosticReason(vendorLayout,true,true,false,"skipped","no_eligible_group","unknown")));
+        check("vendor_profile_unverified".equals(HealthRules.bootDiagnosticReason(vendorLayout,true,true,false,"verified_in_script_namespace","","verified")));
+        check(HealthRules.bootDiagnosticReason(vendorLayout,true,true,true,"verified_in_script_namespace","","verified")==null);
         check("healthy".equals(HealthRules.state("checked",true,1,true,true,true,true,true)));
         check("healthy".equals(HealthRules.state("checked",true,2,true,true,true,true,true)));
         check("waiting".equals(HealthRules.state("checked",true,0,true,true,true,true,true)));

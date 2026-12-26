@@ -61,6 +61,41 @@ public final class HealthRules {
             "verified_active_modem_partition".equals(modemEvidence);
     }
 
+    /** Explain boot-related health failures without changing the mount or health decisions. */
+    public static String bootDiagnosticReason(int layout,boolean bootRecordValid,boolean platformEligible,
+                                              boolean bootPassed,String bootResult,String bootReason,
+                                              String vendorGroupReason) {
+        if(!bootRecordValid)return "boot_record_missing_or_stale";
+        if(!platformEligible || ("skipped".equals(bootResult) && "unsupported_platform".equals(bootReason)))
+            return "unsupported_platform";
+        if(layout==LAYOUT_FRAMEWORK_ONLY)
+            return frameworkOnlyBootRecord(true,bootResult,bootReason)?null:"framework_boot_record_invalid";
+        if(bootPassed)return null;
+        if(layout!=LAYOUT_VENDOR_ONLY_MUSTANG)return "boot_mount_not_completed";
+        if("verified_in_script_namespace".equals(bootResult))return "vendor_profile_unverified";
+        if(!"skipped".equals(bootResult) || !"no_eligible_group".equals(bootReason))return "boot_mount_not_completed";
+        if(vendorGroupReason!=null && (vendorGroupReason.startsWith("early_content_unreadable_") ||
+            vendorGroupReason.startsWith("early_content_unverified_")))return "early_modem_content_unverified";
+        if(isVendorVerificationFailure(vendorGroupReason))return vendorGroupReason;
+        return "boot_mount_not_completed";
+    }
+
+    private static boolean isVendorVerificationFailure(String reason) {
+        return "vendor_device_unverified".equals(reason) || "early_window_closed".equals(reason) ||
+            "modem_read_failed".equals(reason) || "modem_unavailable".equals(reason) ||
+            "modem_unverified".equals(reason) || "early_property_unreadable".equals(reason) ||
+            "early_namespace_unverified".equals(reason) || "early_probe_unavailable".equals(reason) ||
+            "early_probe_timeout".equals(reason) || "early_probe_failed".equals(reason) ||
+            "early_device_unverified".equals(reason) || "early_expected_version_mismatch".equals(reason) ||
+            "early_selection_override".equals(reason) || "early_slot_unverified".equals(reason) ||
+            "early_partition_property_conflict".equals(reason) || "early_partition_unavailable".equals(reason) ||
+            "early_partition_size_mismatch".equals(reason) || "early_mount_unverified".equals(reason) ||
+            "early_mounted_slot_mismatch".equals(reason) || "early_image_path_unverified".equals(reason) ||
+            "target_hash_unverified".equals(reason) || "target_missing".equals(reason) ||
+            "target_read_failed".equals(reason) || "file_table_unavailable".equals(reason) ||
+            "file_table_invalid".equals(reason);
+    }
+
     public static boolean fresh(String boot,String expectedBoot,String manifest,String expectedManifest,
                                 long checked,long now) {
         return boot!=null && !boot.isEmpty() && boot.equals(expectedBoot) && manifest!=null &&

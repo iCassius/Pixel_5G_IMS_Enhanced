@@ -107,11 +107,37 @@ public final class ModuleHealth {
             case "module_integrity_failed":return "模块文件校验失败";
             case "payload_layout_invalid":return "载荷清单模式异常";
             case "vendor_profile_unverified":return "早期基带分区画像未通过核验";
+            case "vendor_device_unverified":return "此机型跳过 vendor 挂载";
+            case "early_window_closed":return "早期挂载窗口已关闭";
+            case "modem_read_failed":return "无法读取基带版本";
+            case "modem_unavailable":return "基带版本不可用";
+            case "modem_unverified":return "基带版本未通过核验";
+            case "early_property_unreadable":return "早期启动属性读取失败";
+            case "early_namespace_unverified":return "开机挂载命名空间未通过核验";
+            case "early_probe_unavailable":return "早期基带分区核验不可用";
+            case "early_probe_timeout":return "早期基带分区核验超时";
+            case "early_probe_failed":return "早期基带分区核验失败";
+            case "early_modem_content_unverified":return "早期基带文件校验失败";
+            case "target_hash_unverified":return "目标系统文件摘要未通过核验";
+            case "target_missing":return "目标系统文件缺失";
+            case "target_read_failed":return "目标系统文件读取失败";
+            case "file_table_unavailable":return "载荷文件清单不可用";
+            case "file_table_invalid":return "载荷文件清单核验失败";
             case "framework_check_failed":return "框架检查失败，稍后重试";
             case "carrier_service_unavailable":return "等待系统配置服务";
             case "boot_in_progress":return "等待系统启动完成";
             case "boot_wait_timeout":return "等待系统启动超时";
             case "unsupported_platform":return "当前手机不在支持范围";
+            case "early_device_unverified":return "此机型跳过 vendor 挂载";
+            case "early_expected_version_mismatch":return "预期基带版本不匹配";
+            case "early_selection_override":return "检测到基带启动配置覆盖";
+            case "early_slot_unverified":return "当前启动槽未通过核验";
+            case "early_partition_property_conflict":return "活动基带分区属性冲突";
+            case "early_partition_unavailable":return "活动基带分区不可用";
+            case "early_partition_size_mismatch":return "活动基带分区大小不匹配";
+            case "early_mount_unverified":return "基带分区挂载未通过核验";
+            case "early_mounted_slot_mismatch":return "挂载的基带分区与当前槽不匹配";
+            case "early_image_path_unverified":return "活动基带镜像路径未通过核验";
             case "status_record_write_failed":return "无法保存检查结果";
             case "observation_expired":return "上次检查已过期";
             case "module_disabled_or_removed":return "模块已停用";
@@ -235,12 +261,15 @@ public final class ModuleHealth {
         String state=frameworkOnly?
             HealthRules.frameworkOnlyState(phase,frameworkGood,targets,frameworkOnlyBootExpected,platform,integrity):
             HealthRules.state(phase,frameworkGood,targets,bootPassed,platform,verifiedCount==expectedFiles,consumersGood,integrity);
+        JSONObject bootGroups=bootRecord.optJSONObject("groups");
+        JSONObject vendorGroup=bootGroups==null?null:bootGroups.optJSONObject("vendor");
+        String vendorGroupReason=vendorGroup==null?"":vendorGroup.optString("reason","");
+        String bootDiagnosticReason=HealthRules.bootDiagnosticReason(payloadLayout,bootValid,platform,bootPassed,
+            bootRecord.optString("result"),bootRecord.optString("reason"),vendorGroupReason);
         if(checked) {
             if(!payloadLayoutValid)reason="payload_layout_invalid";
             else if(!integrity)reason="module_integrity_failed";
-            else if(!bootValid)reason="boot_record_missing_or_stale";
-            else if(frameworkOnly?!frameworkOnlyBootExpected:!bootPassed)reason=frameworkOnly?"framework_boot_record_invalid":(vendorOnly && !vendorProfileVerified?"vendor_profile_unverified":"boot_mount_not_completed");
-            else if(!platform)reason="unsupported_platform";
+            else if(bootDiagnosticReason!=null)reason=bootDiagnosticReason;
             else if(targets==0)reason="no_ready_target_subscription";
             else if(protectedChanged)reason="protected_config_changed";
             else if(writeGuardFault)reason="framework_write_guard_blocked";
@@ -270,7 +299,7 @@ public final class ModuleHealth {
         result.put("bootMountSucceeded",bootMountResultVerified);
         result.put("integrityErrors",integrityErrors);result.put("integrityDifferences",new JSONArray(integrityList));result.put("platformEligible",platform);result.put("compatibilityMode","pixel9_10_experimental");result.put("firmwareValidation","not_performed");result.put("observedBaseband",prop("gsm.version.baseband"));result.put("mountCheckPerformed",mountChecked);result.put("mountedFiles",mountChecked?mountCount:JSONObject.NULL);result.put("verifiedFiles",mountChecked?verifiedCount:JSONObject.NULL);result.put("updatePending",pending);
         result.put("bootResult",bootRecord.optString("result","unknown"));result.put("bootReason",bootRecord.optString("reason","record_unavailable"));
-        result.put("bootGroups",bootRecord.optJSONObject("groups"));result.put("modemEvidence",bootRecord.optString("modemEvidence","unknown"));
+        result.put("bootGroups",bootGroups);result.put("modemEvidence",bootRecord.optString("modemEvidence","unknown"));
         result.put("device",prop("ro.product.device"));result.put("build",prop("ro.build.display.id"));
         result.put("slot",prop("ro.boot.slot_suffix"));
         result.put("targetCount",targets);result.put("matchedSubscriptions",matched);result.put("frameworkReadbackVerified",checked && frameworkGood);

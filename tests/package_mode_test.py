@@ -162,7 +162,7 @@ def run():
         assert rejects(wrong_profile),'unrecognized vendor payload profile was accepted'
 
         import build
-        source_root=ROOT
+        original_build=vars(build).copy()
         fake_root=work/'build-root'
         shutil.copytree(ROOT/'module',fake_root/'module')
         shutil.copytree(ROOT/'docs',fake_root/'docs')
@@ -209,8 +209,11 @@ def run():
             for args in (['build.py'],['build.py','--official-release']):
                 sys.argv=args
                 with contextlib.redirect_stdout(io.StringIO()):build.main()
-            dev_package=fake_root/'dist/development/v2.6.7-dev3/Pixel_5G_IMS_Enhanced-v2.6.7-dev3.zip'
-            release_package=fake_root/'dist/release/v2.6.7-dev3/Pixel_5G_IMS_Enhanced-v2.6.7-dev3.zip'
+            props=dict(line.split('=',1) for line in (fake_root/'module/module.prop').read_text(encoding='utf-8').splitlines() if '=' in line)
+            version=props['version']
+            filename=f"{props['name']}-{version}.zip"
+            dev_package=fake_root/'dist/development'/version/filename
+            release_package=fake_root/'dist/release'/version/filename
             assert verify(dev_package)['payload']=='framework-only'
             assert verify(release_package,official=True)['payload']=='framework-only'
             with zipfile.ZipFile(dev_package) as archive:
@@ -238,7 +241,7 @@ def run():
 
             sys.argv=['build.py','--with-vendor-payload']
             with contextlib.redirect_stdout(io.StringIO()):build.main()
-            candidate_path=fake_root/'dist/candidates/vendor-only-mustang/v2.6.7-dev3/Pixel_5G_IMS_Enhanced-v2.6.7-dev3.zip'
+            candidate_path=fake_root/'dist/candidates/vendor-only-mustang'/version/filename
             assert candidate_path.exists()
             sidecar=candidate_path.with_name(candidate_path.name+'.sha256')
             assert sidecar.read_text(encoding='utf-8').startswith(digest(candidate_path.read_bytes()))
@@ -271,7 +274,8 @@ def run():
         finally:
             sys.argv=original_argv
             build.subprocess=original_subprocess
-            build.ROOT=source_root
+            for name in ('ROOT','PRIVATE_BASE_MANIFEST_SHA256','VENDOR_PROFILE','VENDOR_FILES','android_sdk','java_tool'):
+                setattr(build,name,original_build[name])
             verifier.VENDOR_HASHES=original_hashes
             verifier.VENDOR_ACCEPTED_HASHES=original_accepted
             verifier.VENDOR_PROFILE=original_profile
